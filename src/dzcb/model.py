@@ -224,6 +224,10 @@ class Channel:
     # dedupe_key is used to force unique channels,
     # even when the short name would overlap
     _dedup_key = attr.ib(default=0, repr=False)
+    # identity that survives attr.evolve (renames), so containers keep
+    # pointing at this channel rather than another one with identical RF
+    # settings but a different name
+    _uid = attr.ib(factory=uuid.uuid4, eq=False, repr=False)
 
     def scanlist_name(self, codeplug):
         if self.scanlist:
@@ -391,12 +395,15 @@ class ScanList:
         """
         Return a sequence of new ScanList objects containing only channels in `channels`
         """
-        channels = {ch: ch for ch in channels}
+        resolve = _channel_resolver(channels)
         return [
             sl
             for sl in [
                 attr.evolve(
-                    sl, channels=[channels[ch] for ch in sl.channels if ch in channels]
+                    sl,
+                    channels=[
+                        r for r in (resolve(ch) for ch in sl.channels) if r is not None
+                    ],
                 )
                 for sl in scanlists
             ]
@@ -432,17 +439,17 @@ class Zone:
         Return a sequence of new Zone objects containing only channels in `channels`
         """
 
-        channels = {ch: ch for ch in channels}
+        resolve = _channel_resolver(channels)
         return [
             zn
             for zn in [
                 attr.evolve(
                     zn,
                     channels_a=tuple(
-                        channels[ch] for ch in zn.channels_a if ch in channels
+                        r for r in (resolve(ch) for ch in zn.channels_a) if r is not None
                     ),
                     channels_b=tuple(
-                        channels[ch] for ch in zn.channels_b if ch in channels
+                        r for r in (resolve(ch) for ch in zn.channels_b) if r is not None
                     ),
                 )
                 for zn in zones
@@ -524,6 +531,24 @@ class Replacements(Ordering):
         for obj, find_pats in f_r_map["pattern"].items():
             f_r_tuples[obj] = tuple(zip(find_pats, f_r_map["repl"][obj]))
         return cls(**f_r_tuples)
+
+
+def _channel_resolver(channels):
+    """
+    Return a function mapping a container's channel reference to the matching
+    channel in `channels`, or None.
+
+    Channel equality ignores the name, so two repeaters with identical RF
+    settings in different zones compare equal. Match on identity first so each
+    zone keeps its own channel, then fall back to equality.
+    """
+    by_identity = {(ch._uid, ch): ch for ch in channels}
+    by_eq = {ch: ch for ch in channels}
+
+    def resolve(ch):
+        return by_identity.get((ch._uid, ch), by_eq.get(ch))
+
+    return resolve
 
 
 class DuplicateDmrID(Warning):
