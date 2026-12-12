@@ -9,9 +9,9 @@ Format - output to common export formats
 import enum
 
 import appdirs
-from pkg_resources import get_distribution
+from importlib.metadata import version as _dist_version
 
-__version__ = get_distribution(__name__).version
+__version__ = _dist_version(__name__)
 __minor_version__ = ".".join(__version__.split(".")[:2])
 
 COMMERCIAL_VHF = (136.0, 174.0)
