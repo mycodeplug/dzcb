@@ -18,68 +18,198 @@ from dzcb import k7abd
 
 logger = logging.getLogger(__name__)
 
-# ?country=United%20States&state=Washington&state=Oregon&state=Idaho&state=California"
+# North America export endpoint, queried one state at a time with ?state_id=<FIPS>
+#
+# Since 2026-03-31 RepeaterBook only answers approved clients. Each user must
+# request access and generate their own token (https://www.repeaterbook.com/wiki/doku.php?id=api);
+# a distributed tool must not embed one. dzcb reads it from the environment:
+#
+#   DZCB_REPEATERBOOK_TOKEN  personal API token (sent as X-RB-App-Token)
+#   DZCB_REPEATERBOOK_UA     User-Agent: app name/version or URL and a contact email
+#
+# Without a token, proximity zones are skipped with a warning.
+# RepeaterBook data may not be redistributed without written permission.
 REPEATERBOOK_API = "https://www.repeaterbook.com/api/export.php"
 REPEATERBOOK_API_DELAY = 30
 REPEATERBOOK_LAST_FETCH = 0
+REPEATERBOOK_TOKEN_ENV = "DZCB_REPEATERBOOK_TOKEN"
+REPEATERBOOK_UA_ENV = "DZCB_REPEATERBOOK_UA"
+REPEATERBOOK_TIMEOUT = 60
 
 # Limit default state to avoid unnecessary API hits
 # Users will want to pass the state on the command line
-# TODO: Geocode Lat/Long from the CSV file
 REPEATERBOOK_DEFAULT_STATES = ("Washington", "Oregon")
-REPEATERBOOK_CACHE_MAX_AGE = 3600 * 12.1  # 12 hours (and some change)
+# RepeaterBook terms limit retention to the immediate workflow
+REPEATERBOOK_CACHE_MAX_AGE = 3600
 REPEATERBOOK_DEFAULT_NAME_FORMAT = "{Callsign} {Nearest City} {Landmark}"
-REPEATERBOOK_USER_AGENT = "(dzcb, https://github.com/mycodeplug/dzcb, kf7hvm@0x26.net)"
 CSV_ZONE_NAME = "Zone Name"
 CSV_LAT = "Lat"
 CSV_LONG = "Long"
 CSV_DISTANCE = "Distance"
 CSV_UNIT = "Unit"
 CSV_BAND = "Band(2m;1.25m;70cm)"
+# "Analog" matches whichever analog-capable field the API returns
+CSV_ANALOG = "Analog"
+ANALOG_FIELDS = ("Analog Capable", "FM Analog")
+
+# US states and territories, plus Canadian provinces as RepeaterBook numbers them
+STATE_FIPS = {
+    "alabama": "01", "alaska": "02", "arizona": "04", "arkansas": "05",
+    "california": "06", "colorado": "08", "connecticut": "09", "delaware": "10",
+    "district of columbia": "11", "florida": "12", "georgia": "13", "hawaii": "15",
+    "idaho": "16", "illinois": "17", "indiana": "18", "iowa": "19", "kansas": "20",
+    "kentucky": "21", "louisiana": "22", "maine": "23", "maryland": "24",
+    "massachusetts": "25", "michigan": "26", "minnesota": "27", "mississippi": "28",
+    "missouri": "29", "montana": "30", "nebraska": "31", "nevada": "32",
+    "new hampshire": "33", "new jersey": "34", "new mexico": "35", "new york": "36",
+    "north carolina": "37", "north dakota": "38", "ohio": "39", "oklahoma": "40",
+    "oregon": "41", "pennsylvania": "42", "rhode island": "44",
+    "south carolina": "45", "south dakota": "46", "tennessee": "47", "texas": "48",
+    "utah": "49", "vermont": "50", "virginia": "51", "washington": "53",
+    "west virginia": "54", "wisconsin": "55", "wyoming": "56",
+    "puerto rico": "72", "guam": "66", "virgin islands": "78",
+}
 
 
-def cached_json(url, max_age=REPEATERBOOK_CACHE_MAX_AGE):
+class RepeaterbookError(Exception):
+    pass
+
+
+class RepeaterbookAuthMissing(RepeaterbookError):
+    pass
+
+
+def state_id(state):
+    """
+    Return the RepeaterBook state_id (FIPS code) for a state name or code.
+    """
+    state = str(state).strip()
+    if state.isdigit():
+        return state.zfill(2)
+    try:
+        return STATE_FIPS[state.lower()]
+    except KeyError:
+        raise ValueError("Unknown state for RepeaterBook state_id: {!r}".format(state))
+
+
+def request_headers():
+    """
+    Build RepeaterBook request headers from the environment.
+
+    :raise RepeaterbookAuthMissing: if the token or User-Agent is not set
+    """
+    token = os.environ.get(REPEATERBOOK_TOKEN_ENV, "").strip()
+    user_agent = os.environ.get(REPEATERBOOK_UA_ENV, "").strip()
+    if not token:
+        raise RepeaterbookAuthMissing(
+            "{} is not set; RepeaterBook requires a personal API token".format(
+                REPEATERBOOK_TOKEN_ENV
+            )
+        )
+    if not user_agent:
+        raise RepeaterbookAuthMissing(
+            "{} is not set; RepeaterBook requires a User-Agent with an app "
+            "identifier and contact email".format(REPEATERBOOK_UA_ENV)
+        )
+    return {"X-RB-App-Token": token, "User-Agent": user_agent}
+
+
+def _describe_error(resp):
+    try:
+        body = resp.json()
+    except ValueError:
+        return resp.text[:200]
+    if isinstance(body, dict):
+        parts = [
+            str(body[k])
+            for k in ("error", "code", "message", "status")
+            if body.get(k)
+        ]
+        if parts:
+            return " ".join(parts)
+    return str(body)[:200]
+
+
+def fetch_json(url, headers, retries=3):
+    """
+    GET a RepeaterBook URL and return the decoded JSON response.
+
+    Redirects are not followed (so the token is never forwarded to another
+    origin) and 429 responses back off for Retry-After seconds.
+    """
+    global REPEATERBOOK_LAST_FETCH
+    for attempt in range(retries):
+        # don't make requests too often
+        since_last = time.time() - REPEATERBOOK_LAST_FETCH
+        if since_last < REPEATERBOOK_API_DELAY:
+            time.sleep(REPEATERBOOK_API_DELAY - since_last)
+        resp = requests.get(
+            url,
+            headers=headers,
+            allow_redirects=False,
+            timeout=REPEATERBOOK_TIMEOUT,
+        )
+        REPEATERBOOK_LAST_FETCH = time.time()
+        if resp.status_code == 429 and attempt < retries - 1:
+            retry_after = resp.headers.get("Retry-After", "")
+            delay = int(retry_after) if retry_after.isdigit() else 60
+            logger.warning("RepeaterBook rate limited; retrying in %s s", delay)
+            time.sleep(delay)
+            continue
+        if 300 <= resp.status_code < 400:
+            raise RepeaterbookError(
+                "RepeaterBook redirected to {!r}; not following with credentials".format(
+                    resp.headers.get("Location")
+                )
+            )
+        if resp.status_code != 200:
+            raise RepeaterbookError(
+                "RepeaterBook HTTP {}: {}".format(resp.status_code, _describe_error(resp))
+            )
+        body = resp.json()
+        if not isinstance(body, dict) or "results" not in body:
+            raise RepeaterbookError(
+                "RepeaterBook response has no results: {}".format(str(body)[:200])
+            )
+        return body
+    raise RepeaterbookError("RepeaterBook rate limit retries exhausted")
+
+
+def cached_json(url, max_age=REPEATERBOOK_CACHE_MAX_AGE, headers=None):
     md5urlhash = hashlib.md5(url.encode("utf-8")).hexdigest()
     cachedir = Path(appdir.user_cache_dir)
     filepath = cachedir / "repeaters_{}.json".format(md5urlhash)
     if not filepath.exists() or filepath.stat().st_mtime < time.time() - max_age:
         # cache is expired, need to refetch
         cachedir.mkdir(parents=True, exist_ok=True)
-        # don't make requests too often
-        global REPEATERBOOK_LAST_FETCH
-        global_last_fetched = time.time() - REPEATERBOOK_LAST_FETCH
-        if global_last_fetched < REPEATERBOOK_API_DELAY:
-            time.sleep(REPEATERBOOK_API_DELAY - global_last_fetched)
-        resp = requests.get(url, headers={'User-Agent': REPEATERBOOK_USER_AGENT})
-        REPEATERBOOK_LAST_FETCH = time.time()
-        filepath.write_bytes(resp.content)
+        if headers is None:
+            headers = request_headers()
+        body = fetch_json(url, headers=headers)
+        filepath.write_text(json.dumps(body))
     return filepath
 
 
 def iter_cached_repeaters(states=None, max_age=REPEATERBOOK_CACHE_MAX_AGE):
     if states is None:
         states = REPEATERBOOK_DEFAULT_STATES
+    headers = None
     for state in states:
-        url = "".join(
-            (
-                REPEATERBOOK_API,
-                "?state={}".format(state),
-            )
-        )
-        cached_json_file = cached_json(url, max_age=max_age)
+        url = "{}?state_id={}".format(REPEATERBOOK_API, state_id(state))
+        cached_json_file = cached_json(url, max_age=max_age, headers=headers)
         with open(cached_json_file, "r") as f:
-            try:
-                rb_api_resp = json.load(f)
-            except Exception:
-                f.seek(0)
-                print(f.read())
-                raise
-            logger.info(
-                "Load cached Repeaterbook data for %s: %s records (%s)",
-                state,
-                len(rb_api_resp["results"]),
-                cached_json_file,
+            rb_api_resp = json.load(f)
+        if not isinstance(rb_api_resp, dict) or "results" not in rb_api_resp:
+            # stale cache from a failed unauthenticated request
+            cached_json_file.unlink()
+            raise RepeaterbookError(
+                "Discarded invalid cached RepeaterBook data for {}".format(state)
             )
+        logger.info(
+            "Load cached Repeaterbook data for %s: %s records (%s)",
+            state,
+            len(rb_api_resp["results"]),
+            cached_json_file,
+        )
         for repeater in rb_api_resp["results"]:
             yield repeater
 
@@ -96,10 +226,22 @@ def proximity_zones(proximity_zones_csv):
         yield (name, slug, zone)
 
 
+def repeater_field(repeater, field):
+    if field == CSV_ANALOG:
+        for analog_field in ANALOG_FIELDS:
+            if analog_field in repeater:
+                return repeater[analog_field]
+        return ""
+    return repeater.get(field, "")
+
+
 def matches_criteria(repeater, criteria):
     for field, value in criteria.items():
+        if value is None or str(value).strip() == "":
+            # empty criteria column matches anything
+            continue
         # XXX: maybe need a regex match here...
-        if str(value).lower() != str(repeater.get(field, "")).lower():
+        if str(value).lower() != str(repeater_field(repeater, field)).lower():
             return False
     return True
 
@@ -186,8 +328,18 @@ def repeater_to_k7abd_row(repeater, zone_name, name_format=None):
 
 
 def zones_to_k7abd(input_csv, output_dir, states=None, name_format=None):
-    repeaters = list(iter_cached_repeaters(states=states))
-    for name, slug, zone in proximity_zones(input_csv):
+    """
+    Write one K7ABD analog file per proximity zone.
+
+    :return: number of zones written; 0 when RepeaterBook credentials are missing
+    """
+    try:
+        repeaters = list(iter_cached_repeaters(states=states))
+    except RepeaterbookAuthMissing as exc:
+        logger.warning("Skipping RepeaterBook proximity zones: %s", exc)
+        return 0
+    zones = list(proximity_zones(input_csv))
+    for name, slug, zone in zones:
         out_file = Path(output_dir) / "Analog__{}.csv".format(slug)
         total_channels = 0
         with open(out_file, "w", newline="") as out:
@@ -209,6 +361,7 @@ def zones_to_k7abd(input_csv, output_dir, states=None, name_format=None):
             total_channels,
             out_file,
         )
+    return len(zones)
 
 
 if __name__ == "__main__":
