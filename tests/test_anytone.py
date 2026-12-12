@@ -61,6 +61,13 @@ ZONE_HEADER = (
     "A Channel TX Frequency,B Channel,B Channel RX Frequency,B Channel TX Frequency,"
     "Zone Hide "
 )
+GPS_ROAMING_HEADER = (
+    '"OnOff","Zone","Latitude Degree","North or South","Longtitude Degree",'
+    '"East or West","Latitude Minute","Latitude Minute1","Longtitude Minute",'
+    '"Longtitude Minute1","Radius(Meter)"'
+)
+
+
 def first_line(path):
     return path.read_text().splitlines()[0]
 
@@ -121,3 +128,52 @@ def test_890_excludes_220(tmp_path):
 
 def test_890_1_03_alias():
     assert dzcb.anytone.SUPPORTED_RADIOS["890_1_03"] is dzcb.anytone.SUPPORTED_RADIOS["890_1_05"]
+
+
+def test_gps_roaming(complex_codeplug, tmp_path):
+    points = [
+        ("Z_A", 47.6062, -122.3321, 40000),
+        ("not a zone", 46.0, -119.0, 1000),
+    ]
+    dzcb.anytone.Codeplug_to_anytone_csv(
+        complex_codeplug, tmp_path, models=["578_1_21", "878_1_21"], gps_roaming=points
+    )
+    path = tmp_path / "578_1_21" / "GPSRoaming.CSV"
+    assert first_line(path) == GPS_ROAMING_HEADER
+    rows = read_rows(path)
+    assert len(rows) == dzcb.anytone.GPS_ROAMING_MAX
+    zone_names = [z.name for z in complex_codeplug.zones]
+    assert rows[0]["OnOff"] == "1"
+    assert rows[0]["Zone"] == str(zone_names.index("Z_A"))
+    assert rows[0]["Latitude Degree"] == "47"
+    assert rows[0]["North or South"] == "0"
+    assert rows[0]["Longtitude Degree"] == "122"
+    assert rows[0]["East or West"] == "1"
+    assert rows[0]["Latitude Minute"] == "36.37"
+    assert rows[0]["Radius(Meter)"] == "40000"
+    assert all(r["OnOff"] == "0" for r in rows[1:])
+    # legacy formats don't get a GPS roaming file
+    assert not (tmp_path / "878_1_21" / "GPSRoaming.CSV").exists()
+
+
+@pytest.mark.parametrize(
+    "lat,lon,expected",
+    (
+        # 47.61 N = 47 deg 36.6000 min; 122.25 W = 122 deg 15.0000 min
+        (47.61, -122.25, ("47", "0", "36.60", "00.00", "122", "1", "15.00", "00.00")),
+        # 47.6062 N = 47 deg 36.3720 min
+        (47.6062, -122.3321, ("47", "0", "36.37", "20.00", "122", "1", "19.92", "60.00")),
+    ),
+)
+def test_gps_roaming_minutes(lat, lon, expected):
+    row = dzcb.anytone.GPSRoaming_to_dict(0, lat, lon, 1000)
+    assert (
+        row["Latitude Degree"],
+        row["North or South"],
+        row["Latitude Minute"],
+        row["Latitude Minute1"],
+        row["Longtitude Degree"],
+        row["East or West"],
+        row["Longtitude Minute"],
+        row["Longtitude Minute1"],
+    ) == expected

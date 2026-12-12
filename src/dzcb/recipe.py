@@ -251,6 +251,9 @@ class CodeplugRecipe:
             * "878_1_21", "878_4_00"
             * "890_1_05" (alias "890_1_03")
 
+    :param anytone_gps_roaming: if True, write GPSRoaming.CSV from proximity zones
+        marked Roam=Yes (newer CPS formats).
+
     :param output_dmrconfig: if True, target all default dmrconfig templates.
         Otherwise a sequence of Path to dmrconfig template conf files is expected.
     :param output_farnsworth: if True, target all default editcp templates.
@@ -308,6 +311,8 @@ class CodeplugRecipe:
     )
     output_gb3gf = attr.ib(default=None)
 
+    anytone_gps_roaming = attr.ib(default=False, validator=required_bool, converter=bool)
+
     # additional options
     repeaterbook_states = attr.ib(default=dzcb.repeaterbook.REPEATERBOOK_DEFAULT_STATES)
     repeaterbook_name_format = attr.ib(
@@ -321,6 +326,7 @@ class CodeplugRecipe:
     _ordering = attr.ib(default=None, init=False)
     _replacements = attr.ib(default=None, init=False)
     _scanlists = attr.ib(default=None, init=False)
+    _gps_roaming = attr.ib(factory=list, init=False)
     _codeplug = attr.ib(default=None, init=False)
     _codeplug_expanded = attr.ib(default=None, init=False)
 
@@ -440,12 +446,16 @@ class CodeplugRecipe:
                 default_path=None,
                 cache_dir=self.input_dir,
             )
-            dzcb.repeaterbook.zones_to_k7abd(
+            written = dzcb.repeaterbook.zones_to_k7abd(
                 input_csv=zone_csv.splitlines(),
                 output_dir=self.cache_dir,
                 states=self.repeaterbook_states,
                 name_format=self.repeaterbook_name_format,
             )
+            if written:
+                self._gps_roaming.extend(
+                    dzcb.repeaterbook.gps_roaming_points(zone_csv.splitlines())
+                )
 
     def pnwdigital(self):
         if not self.source_pnwdigital:
@@ -511,6 +521,7 @@ class CodeplugRecipe:
             cp=self._codeplug_expanded,
             output_dir=anytone_outdir,
             models=models,
+            gps_roaming=self._gps_roaming if self.anytone_gps_roaming else None,
         )
 
     @staticmethod

@@ -114,11 +114,48 @@ def test_zones_skipped_without_token(monkeypatch, tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize("field", ("FM Analog", "Analog Capable"))
-def test_analog_criteria_matches_either_field(field):
-    assert repeaterbook.matches_criteria(rpt("A", 47.6, -122.3, field=field), {"Analog": "Yes"})
-    assert not repeaterbook.matches_criteria(
-        rpt("D", 47.6, -122.3, analog="No", field=field), {"Analog": "Yes"}
-    )
-    # an empty criteria column matches anything
-    assert repeaterbook.matches_criteria(rpt("D", 47.6, -122.3, analog="No"), {"Analog": ""})
+def read_zone(path):
+    import csv
+
+    with path.open(newline="") as f:
+        return [r[k7abd.CHANNEL_NAME].split()[0] for r in csv.DictReader(f)]
+
+
+def test_exclusive_zones_do_not_overlap(monkeypatch, tmp_path):
+    repeaters = [
+        rpt("SEA", 47.61, -122.33),  # Seattle
+        rpt("BEL", 47.61, -122.20),  # Bellevue, ~6 mi from Seattle
+        rpt("TAC", 47.25, -122.44),  # Tacoma
+        rpt("FED", 47.32, -122.31),  # Federal Way, between the two centers, nearer Tacoma
+        rpt("DMR", 47.60, -122.32, analog="No"),
+        rpt("NEW", 47.60, -122.31, field="Analog Capable"),
+    ]
+    monkeypatch.setattr(repeaterbook, "iter_cached_repeaters", lambda states: iter(repeaters))
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Analog,Exclusive,Roam",
+        "Seattle,47.61,-122.33,40,miles,2m,Yes,Yes,Yes",
+        "Tacoma,47.25,-122.44,40,miles,2m,Yes,Yes,Yes",
+        "Overlap,47.61,-122.33,40,miles,2m,,,",
+    ]
+    assert repeaterbook.zones_to_k7abd(prox, tmp_path, states=["Washington"]) == 3
+    seattle = read_zone(tmp_path / "Analog__Seattle.csv")
+    tacoma = read_zone(tmp_path / "Analog__Tacoma.csv")
+    overlap = read_zone(tmp_path / "Analog__Overlap.csv")
+    assert set(seattle) == {"SEA", "BEL", "NEW"}
+    assert set(tacoma) == {"TAC", "FED"}
+    assert not set(seattle) & set(tacoma)
+    # non-exclusive zones still include everything in range, any mode
+    assert set(overlap) == {"SEA", "BEL", "TAC", "FED", "DMR", "NEW"}
+
+
+def test_gps_roaming_points():
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Exclusive,Roam",
+        "Seattle,47.61,-122.33,25,miles,2m,Yes,Yes",
+        "NoRoam,46.0,-119.0,25,miles,2m,Yes,",
+    ]
+    points = repeaterbook.gps_roaming_points(prox)
+    assert len(points) == 1
+    name, lat, lon, radius_m = points[0]
+    assert (name, lat, lon) == ("Seattle", 47.61, -122.33)
+    assert radius_m == pytest.approx(40233.6, rel=1e-3)

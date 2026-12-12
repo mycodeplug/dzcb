@@ -48,6 +48,9 @@ CSV_LONG = "Long"
 CSV_DISTANCE = "Distance"
 CSV_UNIT = "Unit"
 CSV_BAND = "Band(2m;1.25m;70cm)"
+# Optional proximity CSV columns that are not repeater criteria
+CSV_EXCLUSIVE = "Exclusive"
+CSV_ROAM = "Roam"
 # "Analog" matches whichever analog-capable field the API returns
 CSV_ANALOG = "Analog"
 ANALOG_FIELDS = ("Analog Capable", "FM Analog")
@@ -226,6 +229,10 @@ def proximity_zones(proximity_zones_csv):
         yield (name, slug, zone)
 
 
+def is_truthy(value):
+    return str(value).strip().lower() in ("yes", "y", "true", "1", "on")
+
+
 def repeater_field(repeater, field):
     if field == CSV_ANALOG:
         for analog_field in ANALOG_FIELDS:
@@ -246,8 +253,51 @@ def matches_criteria(repeater, criteria):
     return True
 
 
+def zone_center(zone):
+    return (float(zone[CSV_LAT]), float(zone[CSV_LONG]))
+
+
+def zone_radius(zone):
+    """Return the zone radius as a geopy distance, or None for unbounded zones."""
+    if not zone.get(CSV_DISTANCE):
+        return None
+    return geopy.distance.Distance(
+        **{zone[CSV_UNIT]: float(zone[CSV_DISTANCE])}
+    )
+
+
+def assign_exclusive_zones(repeaters, zones):
+    """
+    Map each repeater to the nearest exclusive zone that contains it.
+
+    :param zones: sequence of (name, zone) for zones with Exclusive=Yes
+    :return: dict of id(repeater) -> zone name
+    """
+    assigned = {}
+    if not zones:
+        return assigned
+    centers = [(name, zone_center(zone), zone_radius(zone)) for name, zone in zones]
+    for r in repeaters:
+        try:
+            coords = (float(r["Lat"]), float(r["Long"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        best = None
+        for name, center, radius in centers:
+            distance = geopy.distance.distance(center, coords)
+            if radius is not None and distance > radius:
+                continue
+            if best is None or distance < best[1]:
+                best = (name, distance)
+        if best is not None:
+            assigned[id(r)] = best[0]
+    return assigned
+
+
 def filter_repeaters(repeaters, zone):
     zone = zone.copy()
+    zone.pop(CSV_EXCLUSIVE, None)
+    zone.pop(CSV_ROAM, None)
     radius = zone.pop(CSV_DISTANCE)
     dunit = zone.pop(CSV_UNIT)
     if radius:
@@ -327,9 +377,26 @@ def repeater_to_k7abd_row(repeater, zone_name, name_format=None):
     }
 
 
+def gps_roaming_points(input_csv):
+    """
+    Return (zone_name, latitude, longitude, radius_m) for zones with Roam=Yes.
+    """
+    points = []
+    for name, _, zone in proximity_zones(input_csv):
+        if not is_truthy(zone.get(CSV_ROAM, "")):
+            continue
+        radius = zone_radius(zone)
+        lat, lon = zone_center(zone)
+        points.append((name, lat, lon, radius.meters if radius is not None else 0))
+    return points
+
+
 def zones_to_k7abd(input_csv, output_dir, states=None, name_format=None):
     """
     Write one K7ABD analog file per proximity zone.
+
+    Zones marked Exclusive=Yes do not overlap: each repeater goes only to the
+    nearest exclusive zone that contains it.
 
     :return: number of zones written; 0 when RepeaterBook credentials are missing
     """
@@ -339,16 +406,24 @@ def zones_to_k7abd(input_csv, output_dir, states=None, name_format=None):
         logger.warning("Skipping RepeaterBook proximity zones: %s", exc)
         return 0
     zones = list(proximity_zones(input_csv))
+    exclusive = assign_exclusive_zones(
+        repeaters,
+        [(name, zone) for name, _, zone in zones if is_truthy(zone.get(CSV_EXCLUSIVE, ""))],
+    )
     for name, slug, zone in zones:
         out_file = Path(output_dir) / "Analog__{}.csv".format(slug)
         total_channels = 0
+        if is_truthy(zone.get(CSV_EXCLUSIVE, "")):
+            zone_repeaters = [r for r in repeaters if exclusive.get(id(r)) == name]
+        else:
+            zone_repeaters = repeaters
         with open(out_file, "w", newline="") as out:
             csvw = csv.DictWriter(
                 out,
                 fieldnames=k7abd.ANALOG_CSV_FIELDS,
             )
             csvw.writeheader()
-            for repeater in filter_repeaters(repeaters, zone):
+            for repeater in filter_repeaters(zone_repeaters, zone):
                 csvw.writerow(
                     repeater_to_k7abd_row(
                         repeater, zone_name=name, name_format=name_format
