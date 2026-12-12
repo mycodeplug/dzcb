@@ -163,6 +163,12 @@ def Analog_from_csv(analog_repeaters_csv):
             tone_decode = (
                 r[CTCSS_DECODE] if r[CTCSS_DECODE].lower() not in ("off", "") else None
             )
+            rx_only = (r.get(TX_PROHIBIT) or "").strip().lower() in (
+                "on",
+                "yes",
+                "true",
+                "1",
+            )
             zones.setdefault(zname, []).append(
                 AnalogChannel(
                     name=name,
@@ -173,6 +179,7 @@ def Analog_from_csv(analog_repeaters_csv):
                     tone_decode=tone_decode,
                     power=power,
                     bandwidth=bandwidth,
+                    rx_only=rx_only,
                 )
             )
         except ValueError as ve:
