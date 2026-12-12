@@ -214,6 +214,19 @@ Longview WA UHF 35mi,46.13819885,-122.93800354,35,miles,70cm,OPEN,On-Air
 
 (it's easy to search on repeaterbook and copy the info from the URL!)
 
+#### Non-overlapping regions and GPS roaming
+
+Two more optional columns:
+
+* `Exclusive=Yes`: exclusive zones don't overlap. Each repeater goes only to the
+  nearest exclusive zone whose radius contains it.
+* `Roam=Yes`: the zone's center and radius become an Anytone GPS roaming point.
+  With `CodeplugRecipe(anytone_gps_roaming=True)`, `GPSRoaming.CSV` is written
+  for 578 1.21, 878 4.00 and 890 1.05 (up to 32 points), each pointing at its
+  zone's position in the final zone order. Keep roaming zones at the top of the
+  order CSV so those positions stay stable. The minute-column encoding hasn't
+  yet been checked against a point entered in CPS.
+
 ### Simplex, GMRS, etc
 
 Some common [Digital](./src/dzcb/data/k7abd/Digital-Others__Simplex.csv)
