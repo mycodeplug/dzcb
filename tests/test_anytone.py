@@ -121,3 +121,26 @@ def test_890_excludes_220(tmp_path):
 
 def test_890_1_03_alias():
     assert dzcb.anytone.SUPPORTED_RADIOS["890_1_03"] is dzcb.anytone.SUPPORTED_RADIOS["890_1_05"]
+
+
+def test_talkgroup_metadata(complex_codeplug, tmp_path):
+    def metadata(tg):
+        return {"State": "WA", "Country": "United States", "Remarks": "r-" + tg.name}
+
+    dzcb.anytone.Codeplug_to_anytone_csv(
+        complex_codeplug,
+        tmp_path,
+        models=["578_1_21", "878_4_00", "878_1_21"],
+        talkgroup_metadata=metadata,
+    )
+    rows_878 = read_rows(tmp_path / "878_4_00" / "TalkGroups.CSV")
+    assert rows_878 and all(r["State"] == "WA" for r in rows_878)
+    assert all(r["Country"] == "United States" for r in rows_878)
+    assert all(r["Remarks"] == "r-" + r["Name"] for r in rows_878)
+    rows_578 = read_rows(tmp_path / "578_1_21" / "ContactTalkGroups.CSV")
+    assert "Country" not in rows_578[0]
+    assert all(r["State"] == "WA" for r in rows_578)
+    # legacy formats keep the 5 column layout
+    assert first_line(tmp_path / "878_1_21" / "TalkGroups.CSV") == (
+        "No.,Radio ID,Name,Call Type,Call Alert"
+    )
