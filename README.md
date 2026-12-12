@@ -88,6 +88,14 @@ of the output directory.
 
 (links fetched 2021/01/24)
 
+* **AT-D578UV II Plus** CPS 1.21 (`578_1_21`)
+* **AT-D878UVII Plus** CPS 4.00 (`878_4_00`): 2 m and 70 cm only
+* **AT-D890UV** CPS 1.05 (`890_1_05`; `890_1_03` is an alias): 2 m and 70 cm only
+
+The newer formats' column names and defaults are copied from real CPS exports.
+They aren't in the default set; ask for them with
+`--anytone 578_1_21 878_4_00 890_1_05` or `CodeplugRecipe(output_anytone=[...])`.
+
 ## GB3GF OpenGD77 CSV
 
 For import into [GB3GF CSV tool](http://www.gb3gf.co.uk/downloads.html).
