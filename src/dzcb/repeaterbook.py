@@ -27,7 +27,12 @@ logger = logging.getLogger(__name__)
 #   DZCB_REPEATERBOOK_TOKEN  personal API token (sent as X-RB-App-Token)
 #   DZCB_REPEATERBOOK_UA     User-Agent: app name/version or URL and a contact email
 #
-# Without a token, proximity zones are skipped with a warning.
+# Without a token, dzcb can read RepeaterBook's website "Custom CSV" exports
+# instead (logged-in members, personal non-commercial use):
+#
+#   DZCB_REPEATERBOOK_EXPORTS  a Custom CSV export file, or a folder of them
+#
+# With neither, proximity zones are skipped with a warning.
 # RepeaterBook data may not be redistributed without written permission.
 REPEATERBOOK_API = "https://www.repeaterbook.com/api/export.php"
 REPEATERBOOK_API_DELAY = 30
@@ -35,6 +40,7 @@ REPEATERBOOK_LAST_FETCH = 0
 REPEATERBOOK_TOKEN_ENV = "DZCB_REPEATERBOOK_TOKEN"
 REPEATERBOOK_UA_ENV = "DZCB_REPEATERBOOK_UA"
 REPEATERBOOK_TIMEOUT = 60
+REPEATERBOOK_EXPORTS_ENV = "DZCB_REPEATERBOOK_EXPORTS"
 
 # Limit default state to avoid unnecessary API hits
 # Users will want to pass the state on the command line
@@ -51,6 +57,7 @@ CSV_BAND = "Band(2m;1.25m;70cm)"
 # "Analog" matches whichever analog-capable field the API returns
 CSV_ANALOG = "Analog"
 ANALOG_FIELDS = ("Analog Capable", "FM Analog")
+NON_CRITERIA = (CSV_LAT, CSV_LONG, CSV_DISTANCE, CSV_UNIT, CSV_BAND)
 
 # US states and territories, plus Canadian provinces as RepeaterBook numbers them
 STATE_FIPS = {
@@ -69,6 +76,44 @@ STATE_FIPS = {
     "west virginia": "54", "wisconsin": "55", "wyoming": "56",
     "puerto rico": "72", "guam": "66", "virgin islands": "78",
 }
+
+
+# Postal codes, for matching the State column of website exports
+STATE_POSTAL = {
+    "AL": "alabama", "AK": "alaska", "AZ": "arizona", "AR": "arkansas",
+    "CA": "california", "CO": "colorado", "CT": "connecticut", "DE": "delaware",
+    "DC": "district of columbia", "FL": "florida", "GA": "georgia", "HI": "hawaii",
+    "ID": "idaho", "IL": "illinois", "IN": "indiana", "IA": "iowa", "KS": "kansas",
+    "KY": "kentucky", "LA": "louisiana", "ME": "maine", "MD": "maryland",
+    "MA": "massachusetts", "MI": "michigan", "MN": "minnesota", "MS": "mississippi",
+    "MO": "missouri", "MT": "montana", "NE": "nebraska", "NV": "nevada",
+    "NH": "new hampshire", "NJ": "new jersey", "NM": "new mexico", "NY": "new york",
+    "NC": "north carolina", "ND": "north dakota", "OH": "ohio", "OK": "oklahoma",
+    "OR": "oregon", "PA": "pennsylvania", "RI": "rhode island",
+    "SC": "south carolina", "SD": "south dakota", "TN": "tennessee", "TX": "texas",
+    "UT": "utah", "VT": "vermont", "VA": "virginia", "WA": "washington",
+    "WV": "west virginia", "WI": "wisconsin", "WY": "wyoming",
+    "PR": "puerto rico", "GU": "guam", "VI": "virgin islands",
+}
+
+# Website "Custom CSV" export columns -> API field names used by dzcb.
+# Every export column is also kept under its own name, so prox.csv can use
+# export-only columns (e.g. DMR) as criteria.
+EXPORT_REQUIRED = ("Callsign", "Frequency (MHz)", "Latitude", "Longitude")
+EXPORT_FIELDS = {
+    "Frequency": ("Frequency (MHz)",),
+    "Input Freq": ("Input Frequency (MHz)",),
+    "PL": ("PL Tone", "Tone"),
+    "TSQ": ("TSQ Tone",),
+    "Nearest City": ("City",),
+    "Lat": ("Latitude",),
+    "Long": ("Longitude",),
+    "Analog Capable": ("FM (analog)",),
+    "Use": ("Use", "Use/Membership"),
+    "Operational Status": ("Operational Status", "Status"),
+}
+# marks records from website exports, which lack some API fields
+EXPORT_MARKER = "_rb_export"
 
 
 class RepeaterbookError(Exception):
@@ -214,6 +259,126 @@ def iter_cached_repeaters(states=None, max_age=REPEATERBOOK_CACHE_MAX_AGE):
             yield repeater
 
 
+def export_files(path):
+    """Return the export CSV files at path: the file itself, or a folder's *.csv."""
+    path = Path(path).expanduser()
+    if path.is_dir():
+        return sorted(p for p in path.iterdir() if p.suffix.lower() == ".csv")
+    if path.is_file():
+        return [path]
+    raise RepeaterbookError("RepeaterBook export path not found: {}".format(path))
+
+
+def export_row_to_repeater(row):
+    """Map a website Custom CSV export row to an API-shaped repeater dict."""
+    repeater = {k: (v or "").strip() for k, v in row.items() if k}
+    for field, columns in EXPORT_FIELDS.items():
+        for column in columns:
+            if column in repeater:
+                repeater[field] = repeater[column]
+                break
+    repeater.setdefault("Input Freq", "")
+    repeater.setdefault("PL", "")
+    repeater.setdefault("TSQ", "")
+    repeater.setdefault("Landmark", "")
+    repeater[EXPORT_MARKER] = True
+    return repeater
+
+
+def state_matches(repeater_state, wanted):
+    """True if an export State value (postal code or name) is in wanted names."""
+    state = str(repeater_state).strip()
+    name = STATE_POSTAL.get(state.upper(), state.lower())
+    return name in wanted
+
+
+def iter_export_repeaters(path, states=None):
+    """
+    Yield repeaters from RepeaterBook website "Custom CSV" exports.
+
+    Rows are de-duplicated by callsign and output frequency, so overlapping
+    proximity searches can share a folder. With states, rows from other
+    states (and other countries) are dropped.
+    """
+    wanted = None
+    if states:
+        wanted = {
+            STATE_POSTAL.get(str(s).strip().upper(), str(s).strip().lower())
+            for s in states
+        }
+    seen = set()
+    for export in export_files(path):
+        with export.open(newline="", encoding="utf-8-sig") as f:
+            csvr = csv.DictReader(f)
+            missing = [c for c in EXPORT_REQUIRED if c not in (csvr.fieldnames or ())]
+            if missing:
+                raise RepeaterbookError(
+                    "{} is not a RepeaterBook Custom CSV export with coordinates; "
+                    "missing columns: {}".format(export.name, ", ".join(missing))
+                )
+            count = 0
+            for row in csvr:
+                repeater = export_row_to_repeater(row)
+                if wanted is not None and not state_matches(
+                    repeater.get("State", ""), wanted
+                ):
+                    continue
+                try:
+                    key = (repeater["Callsign"].upper(), round(float(repeater["Frequency"]), 4))
+                except ValueError:
+                    continue
+                if key in seen:
+                    continue
+                seen.add(key)
+                count += 1
+                yield repeater
+        logger.info("Load RepeaterBook export %s: %s new records", export.name, count)
+
+
+def iter_repeaters(states=None):
+    """
+    Yield repeaters from the API when a token is set, otherwise from website
+    exports when DZCB_REPEATERBOOK_EXPORTS is set.
+
+    :raise RepeaterbookAuthMissing: if neither is configured
+    """
+    token = os.environ.get(REPEATERBOOK_TOKEN_ENV, "").strip()
+    exports = os.environ.get(REPEATERBOOK_EXPORTS_ENV, "").strip()
+    if exports and not token:
+        logger.info("Using RepeaterBook website exports from %s", exports)
+        return iter_export_repeaters(exports, states=states)
+    if exports:
+        logger.info("%s is set; ignoring %s", REPEATERBOOK_TOKEN_ENV, REPEATERBOOK_EXPORTS_ENV)
+    return iter_cached_repeaters(states=states)
+
+
+def check_coordinates(repeaters):
+    """Refuse repeater data without coordinates, which would empty every zone."""
+    if repeaters and not any("Lat" in r and "Long" in r for r in repeaters):
+        raise RepeaterbookError(
+            "RepeaterBook records have no Lat/Long fields (keys seen: {}); "
+            "proximity zones need coordinates".format(", ".join(sorted(repeaters[0])[:40]))
+        )
+
+
+def warn_missing_criteria(repeaters, zones):
+    """Log prox.csv criteria columns that website exports cannot check."""
+    exports = [r for r in repeaters if r.get(EXPORT_MARKER)]
+    if not exports:
+        return
+    criteria = set()
+    for _, _, zone in zones:
+        criteria.update(k for k, v in zone.items() if v and k not in NON_CRITERIA)
+    criteria.discard(CSV_ANALOG)
+    missing = sorted(c for c in criteria if not any(c in r for r in exports))
+    if missing:
+        logger.warning(
+            "RepeaterBook exports have no %s column(s); those prox.csv criteria are not "
+            "applied. Add them to the Custom CSV export if RepeaterBook offers them.",
+            ", ".join(missing),
+        )
+
+
 def proximity_zones(proximity_zones_csv):
     csvr = csv.DictReader(
         proximity_zones_csv,
@@ -239,6 +404,13 @@ def matches_criteria(repeater, criteria):
     for field, value in criteria.items():
         if value is None or str(value).strip() == "":
             # empty criteria column matches anything
+            continue
+        if (
+            repeater.get(EXPORT_MARKER)
+            and field != CSV_ANALOG
+            and field not in repeater
+        ):
+            # website exports lack some API fields; see warn_missing_criteria
             continue
         # XXX: maybe need a regex match here...
         if str(value).lower() != str(repeater_field(repeater, field)).lower():
@@ -331,14 +503,23 @@ def zones_to_k7abd(input_csv, output_dir, states=None, name_format=None):
     """
     Write one K7ABD analog file per proximity zone.
 
-    :return: number of zones written; 0 when RepeaterBook credentials are missing
+    Repeaters come from the API when DZCB_REPEATERBOOK_TOKEN is set, otherwise
+    from the website exports named by DZCB_REPEATERBOOK_EXPORTS.
+
+    :return: number of zones written; 0 when no RepeaterBook source is configured
     """
     try:
-        repeaters = list(iter_cached_repeaters(states=states))
+        repeaters = list(iter_repeaters(states=states))
     except RepeaterbookAuthMissing as exc:
-        logger.warning("Skipping RepeaterBook proximity zones: %s", exc)
+        logger.warning(
+            "Skipping RepeaterBook proximity zones: %s (or set %s to website exports)",
+            exc,
+            REPEATERBOOK_EXPORTS_ENV,
+        )
         return 0
+    check_coordinates(repeaters)
     zones = list(proximity_zones(input_csv))
+    warn_missing_criteria(repeaters, zones)
     for name, slug, zone in zones:
         out_file = Path(output_dir) / "Analog__{}.csv".format(slug)
         total_channels = 0
