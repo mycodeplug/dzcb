@@ -300,3 +300,66 @@ def test_empty_or_missing_exports_skip_zones(tmp_path, no_rb_env, make):
     prox = ["Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm)", "Here,47.6,-122.3,25,miles,70cm"]
     assert repeaterbook.zones_to_k7abd(prox, out, states=["WA"], exports=exports) == 0
     assert list(out.iterdir()) == []
+
+
+def test_repeater_score():
+    assert repeaterbook.repeater_score({}) == 0
+    assert repeaterbook.repeater_score({"Wide Area": "Yes", "ARES": "Yes"}) == 5
+    assert repeaterbook.repeater_score({"EchoLink Node": "123", "IRLP Node": "4"}) == 2
+    assert repeaterbook.repeater_score({"ARES": "No", "AllStar Node": "0"}) == 0
+
+
+def test_lead_order_puts_best_first_then_distance():
+    near, mid, far, farther = (
+        {"c": "near"},
+        {"c": "mid", "ARES": "Yes"},
+        {"c": "far", "Wide Area": "Yes", "EchoLink Node": "1"},
+        {"c": "farther", "ARES": "Yes"},
+    )
+    order = [near, mid, far, farther]
+    assert [r["c"] for r in repeaterbook.lead_order(order, 2)] == ["far", "mid", "near", "farther"]
+    assert repeaterbook.lead_order(order, 0) == order
+    # never promotes repeaters with no score
+    assert [r["c"] for r in repeaterbook.lead_order([near, mid], 2)] == ["mid", "near"]
+
+
+def test_lead_column_in_zones(tmp_path, no_rb_env):
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    rows = [
+        export_row("XX1NER", "444.000000", 47.61, -122.33),
+        export_row("XX1FAR", "443.000000", 47.80, -122.33),
+    ]
+    rows[1] = rows[1].replace(",Yes,,0,,0,,", ",Yes,,0,,0,Yes,")  # Wide Area = Yes
+    write_export(exports / "r.csv", *rows)
+    out = tmp_path / "out"
+    out.mkdir()
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Lead",
+        "Here,47.61,-122.33,30,miles,70cm,1",
+    ]
+    repeaterbook.zones_to_k7abd(prox, out, states=["WA"], exports=exports)
+    assert read_zone(out / "Analog__Here.csv") == ["XX1FAR", "XX1NER"]
+
+
+def test_route_zones_keep_export_order(tmp_path, no_rb_env):
+    exports = tmp_path / "exports"
+    (exports / "routes").mkdir(parents=True)
+    write_export(
+        exports / "routes" / "hwy.csv",
+        export_row("XX1NTH", "146.740000", 48.9, -122.4),
+        export_row("XX1SIX", "53.330000", 48.0, -122.3),
+        export_row("XX1DIG", "440.925000", 47.9, -122.3, analog=""),
+        export_row("XX1STH", "145.370000", 45.6, -122.4),
+    )
+    routes = [
+        "Zone Name,Export,Band(2m;1.25m;70cm),Analog",
+        "Hwy N-S,routes/hwy.csv,2m;1.25m;70cm,Yes",
+        "Missing,routes/none.csv,2m,Yes",
+    ]
+    out = tmp_path / "out"
+    out.mkdir()
+    assert repeaterbook.route_zones_to_k7abd(routes, out, exports, states=["WA"]) == 1
+    assert read_zone(out / "Analog__Hwy-N-S.csv") == ["XX1NTH", "XX1STH"]
+    # route exports in a subfolder stay out of the proximity pool
+    assert list(repeaterbook.iter_export_repeaters(exports)) == []

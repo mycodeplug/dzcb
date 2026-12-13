@@ -65,6 +65,13 @@ if __name__ == "__main__":
         ),
     )
     parser.add_argument(
+        "--repeaterbook-routes-csv",
+        default=None,
+        metavar="CSV",
+        help="Route zones (Zone Name, Export, ...): one zone per RepeaterBook website "
+             "export in --repeaterbook-exports, in the export's order",
+    )
+    parser.add_argument(
         "--repeaterbook-exports",
         default=None,
         metavar="PATH",
@@ -155,6 +162,7 @@ if __name__ == "__main__":
         repeaterbook_states=args.repeaterbook_state,
         repeaterbook_name_format=args.repeaterbook_name_format,
         repeaterbook_exports=args.repeaterbook_exports,
+        source_repeaterbook_routes=args.repeaterbook_routes_csv,
         scanlists_json=args.scanlists_json,
         include=args.include,
         exclude=args.exclude,

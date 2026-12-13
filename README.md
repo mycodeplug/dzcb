@@ -217,6 +217,23 @@ responses are retried after `Retry-After`.
 The optional `Analog` column matches either `Analog Capable` or `FM Analog`,
 whichever the API returns. An empty criteria cell matches anything.
 
+The optional `Lead` column moves that many of the zone's highest-scoring
+repeaters to the front, ahead of the distance order, so the first channels are
+the ones most likely to be heard (for example in the middle of the night). The
+score adds Wide Area 3, ARES 2, RACES 2, linked to AllStar/EchoLink/IRLP/WIRES
+2, and SKYWARN, CANWARN and Emergency Power 1 each, using whichever of those
+fields the data has. Repeaters with no score are never promoted.
+
+#### Route zones
+
+`--repeaterbook-routes-csv` (recipe: `source_repeaterbook_routes`) builds one
+zone per RepeaterBook website highway or route export, keeping the export's
+order, which is the direction of travel. Its columns are `Zone Name`, `Export`
+(a file name relative to the exports folder), the band column and optional
+criteria such as `Analog`. Keep route exports in a subfolder (e.g.
+`routes/`) so they stay out of the proximity pool. Route zones need website
+exports; the API has no route search.
+
 Please respect their servers and submit changes requests to repeaterbook
 directly.
 

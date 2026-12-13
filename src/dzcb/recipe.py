@@ -225,6 +225,9 @@ class CodeplugRecipe:
         proximity search. Minimize this set to reduce generation time.
     :param repeaterbook_name_format: optional. format string for converting repeaterbook API dict to
         name in the k7abd output file.
+    :param source_repeaterbook_routes: optional. Path to a route zones CSV (Zone Name, Export,
+        band and criteria columns); each Export file in repeaterbook_exports becomes one zone in
+        the export's order (e.g. a highway export, in direction of travel).
     :param repeaterbook_exports: optional. Path to a RepeaterBook website "Custom CSV" export, or a
         folder of them, used for proximity zones when no API token is set.
 
@@ -279,6 +282,9 @@ class CodeplugRecipe:
         default=None,
         validator=sequence_of_Path,
         converter=Path_or_sequence_of_maybe_path,
+    )
+    source_repeaterbook_routes = attr.ib(
+        default=None, validator=optional_str_or_Path, converter=maybe_path
     )
 
     # manipulation
@@ -463,6 +469,23 @@ class CodeplugRecipe:
                     dzcb.repeaterbook.gps_roaming_points(zone_csv.splitlines())
                 )
 
+    def repeaterbook_routes(self):
+        if not self.source_repeaterbook_routes or not self.repeaterbook_exports:
+            return
+        routes_csv = cache_user_or_default_text(
+            "repeaterbook routes csv",
+            self.source_repeaterbook_routes,
+            default_path=None,
+            cache_dir=self.input_dir,
+        )
+        dzcb.repeaterbook.route_zones_to_k7abd(
+            input_csv=routes_csv.splitlines(),
+            output_dir=self.cache_dir,
+            exports_dir=self.repeaterbook_exports,
+            states=self.repeaterbook_states,
+            name_format=self.repeaterbook_name_format,
+        )
+
     def pnwdigital(self):
         if not self.source_pnwdigital:
             return
@@ -489,6 +512,7 @@ class CodeplugRecipe:
 
     def source(self):
         self.repeaterbook_proximity()
+        self.repeaterbook_routes()
         self.pnwdigital()
         self.seattledmr()
         self.default_k7abd()

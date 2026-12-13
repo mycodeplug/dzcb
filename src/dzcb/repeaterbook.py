@@ -61,7 +61,30 @@ CSV_ROAM = "Roam"
 # "Analog" matches whichever analog-capable field the API returns
 CSV_ANALOG = "Analog"
 ANALOG_FIELDS = ("Analog Capable", "FM Analog")
-NON_CRITERIA = (CSV_LAT, CSV_LONG, CSV_DISTANCE, CSV_UNIT, CSV_BAND, CSV_EXCLUSIVE, CSV_ROAM)
+# Optional: put this many of the highest-scoring repeaters (see repeater_score)
+# first in the zone, ahead of the distance order
+CSV_LEAD = "Lead"
+NON_CRITERIA = (
+    CSV_LAT, CSV_LONG, CSV_DISTANCE, CSV_UNIT, CSV_BAND, CSV_EXCLUSIVE, CSV_ROAM, CSV_LEAD,
+)
+
+# Signals that someone is likely to hear a call, e.g. in the middle of the
+# night: wide coverage, emergency-service use, links to other systems, and
+# recorded emergency power. Each repeater's score is the sum of its weights.
+SCORE_FLAGS = (
+    ("Wide Area", 3),
+    ("ARES", 2),
+    ("RACES", 2),
+    ("SKYWARN", 1),
+    ("CANWARN", 1),
+    ("Emergency Power", 1),
+)
+SCORE_LINK_FIELDS = ("AllStar Node", "EchoLink Node", "IRLP Node", "WIRES Node", "WIRES-X Node")
+SCORE_LINKED = 2
+
+# Route zones CSV: one zone per RepeaterBook highway/route export, kept in
+# the export's (direction of travel) order
+CSV_ROUTE_EXPORT = "Export"
 
 # US states and territories, plus Canadian provinces as RepeaterBook numbers them
 STATE_FIPS = {
@@ -476,6 +499,7 @@ def filter_repeaters(repeaters, zone):
     zone = zone.copy()
     zone.pop(CSV_EXCLUSIVE, None)
     zone.pop(CSV_ROAM, None)
+    zone.pop(CSV_LEAD, None)
     radius = zone.pop(CSV_DISTANCE)
     dunit = zone.pop(CSV_UNIT)
     if radius:
@@ -533,6 +557,36 @@ def filter_repeaters(repeaters, zone):
         if matches_criteria(r, zone):
             matching.append((distance, r))
     return [r for _, r in sorted(matching, key=lambda x: x[0])]
+
+
+def repeater_score(repeater):
+    """Score how likely a call on this repeater is to be heard (see SCORE_FLAGS)."""
+    score = sum(weight for field, weight in SCORE_FLAGS if is_truthy(repeater.get(field, "")))
+    if any(
+        str(repeater.get(field, "")).strip() not in ("", "0", "No", "no")
+        for field in SCORE_LINK_FIELDS
+    ):
+        score += SCORE_LINKED
+    return score
+
+
+def lead_order(repeaters, lead):
+    """
+    Move up to lead of the highest-scoring repeaters (score > 0) to the front.
+
+    repeaters is in distance order; ties keep that order, and the rest of the
+    list stays in distance order after the leaders.
+    """
+    if not lead:
+        return repeaters
+    ranked = sorted(
+        (r for r in repeaters if repeater_score(r) > 0),
+        key=repeater_score,
+        reverse=True,
+    )
+    leaders = ranked[:lead]
+    leader_ids = {id(r) for r in leaders}
+    return leaders + [r for r in repeaters if id(r) not in leader_ids]
 
 
 def normalize_tone(tone):
@@ -609,7 +663,8 @@ def zones_to_k7abd(input_csv, output_dir, states=None, name_format=None, exports
                 fieldnames=k7abd.ANALOG_CSV_FIELDS,
             )
             csvw.writeheader()
-            for repeater in filter_repeaters(zone_repeaters, zone):
+            lead = int(zone.get(CSV_LEAD) or 0)
+            for repeater in lead_order(filter_repeaters(zone_repeaters, zone), lead):
                 csvw.writerow(
                     repeater_to_k7abd_row(
                         repeater, zone_name=name, name_format=name_format
@@ -623,6 +678,42 @@ def zones_to_k7abd(input_csv, output_dir, states=None, name_format=None, exports
             out_file,
         )
     return len(zones)
+
+
+def route_zones_to_k7abd(input_csv, output_dir, exports_dir, states=None, name_format=None):
+    """
+    Write one K7ABD analog file per route zone, from RepeaterBook website exports.
+
+    input_csv has the columns Zone Name, Export (a file in exports_dir), the
+    band column and optional criteria (e.g. Analog), like a proximity CSV
+    without coordinates. Channels keep the export's order, which for a
+    highway or route export is the direction of travel. A zone whose export
+    file is missing is skipped.
+
+    :return: number of zones written
+    """
+    written = 0
+    for name, slug, zone in proximity_zones(input_csv):
+        export = Path(exports_dir).expanduser() / zone.pop(CSV_ROUTE_EXPORT, "")
+        if not export.is_file():
+            logger.info("Skipping route zone %r: no export %s", name, export)
+            continue
+        repeaters = list(iter_export_repeaters(export, states=states))
+        zone.update({CSV_DISTANCE: "", CSV_UNIT: "miles"})
+        zone.setdefault(CSV_BAND, "")
+        # filter_repeaters keeps input order for zones without a distance
+        matching = filter_repeaters(repeaters, zone)
+        out_file = Path(output_dir) / "Analog__{}.csv".format(slug)
+        with open(out_file, "w", newline="") as out:
+            csvw = csv.DictWriter(out, fieldnames=k7abd.ANALOG_CSV_FIELDS)
+            csvw.writeheader()
+            for repeater in matching:
+                csvw.writerow(
+                    repeater_to_k7abd_row(repeater, zone_name=name, name_format=name_format)
+                )
+        logger.debug("Generate route zone '%s' (%s channels)", name, len(matching))
+        written += 1
+    return written
 
 
 if __name__ == "__main__":
