@@ -3,12 +3,12 @@ Write series of CSV files acceptable for import into Anytone CPS tool
 
 Supported CPS versions
 
-    578: 1.11, 1.21
+    578: 1.11, 1.21, 1.22
     868: 1.39
     878: 1.21, 4.00
     890: 1.05 (alias 890_1_03)
 
-Field lists and default values for 578 1.21, 878 4.00 and 890 1.05 are taken
+Field lists and default values for 578 1.21 and 1.22, 878 4.00 and 890 1.05 are taken
 from files exported by those CPS versions.
 
 """
@@ -128,6 +128,8 @@ talkgroup_fields_878_4_00 = (
     "Call Alert",
 )
 talkgroup_filename_890 = "DMRTalkGroups.CSV"
+# 578 CPS 1.22 uses the 878 4.00 talkgroup columns
+talkgroup_fields_578_1_22 = talkgroup_fields_878_4_00
 
 channel_fields_578_1_11 = {
     "No.": None,
@@ -326,6 +328,20 @@ channel_fields_578_1_21 = {
     "ARC4": "0",
     "ex_emg_kind": "0",
 }
+# 578 CPS 1.22 (firmware 2.09) renames the contact and color code columns and
+# adds AnaAprsTxPath and TXCC; everything else matches 1.21
+_CHANNEL_RENAMES_578_1_22 = {
+    "Contact": "Contact/TG",
+    "Contact Call Type": "Contact/TG Call Type",
+    "Contact TG/DMR ID": "Contact/TG TG/DMR ID",
+    "Color Code": "Rx Color Code",
+}
+channel_fields_578_1_22 = {
+    _CHANNEL_RENAMES_578_1_22.get(name, name): default
+    for name, default in channel_fields_578_1_21.items()
+}
+channel_fields_578_1_22.update({"AnaAprsTxPath": "0", "TXCC": "1"})
+
 channel_fields_878_4_00 = {
     "No.": None,
     "Channel Name": None,
@@ -620,6 +636,25 @@ SUPPORTED_RADIOS = {
         gps_roaming=True,
         replace_field_names={
             "Through Mode": "Simplex",
+        },
+        remove_fields=[],
+    ),
+    "578_1_22": dict(
+        version="1.22",
+        expand_members=True,
+        frequency_range=(COMMERCIAL_VHF, AMATEUR_220, COMMERCIAL_UHF),
+        channel=channel_fields_578_1_22,
+        channel_filename=channel_filename,
+        scanlist=scanlist_fields_578_1_11,
+        scanlist_filename=scanlist_filename,
+        zone=zone_fields_578_1_21,
+        zone_filename=zone_filename,
+        talkgroup=talkgroup_fields_578_1_22,
+        talkgroup_filename=talkgroup_filename_578_1_11,
+        tx_color_code_field="TXCC",
+        replace_field_names={
+            "Through Mode": "Simplex",
+            **_CHANNEL_RENAMES_578_1_22,
         },
         remove_fields=[],
     ),
