@@ -88,8 +88,8 @@ of the output directory.
 
 (links fetched 2021/01/24)
 
-* **AT-D578UV II Plus** CPS 1.21 (`578_1_21`)
-* **AT-D578UV** CPS 1.22 (`578_1_22`; exported from firmware 2.09)
+* **AT-D578UV III Plus** CPS 1.21 (`578_1_21`)
+* **AT-D578UV III Plus** CPS 1.22 (`578_1_22`; exported from firmware 2.09)
 * **AT-D878UVII Plus** CPS 4.00 (`878_4_00`): 2 m and 70 cm only
 * **AT-D890UV** CPS 1.05 (`890_1_05`; `890_1_03` is an alias): 2 m and 70 cm only
 
