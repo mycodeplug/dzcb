@@ -223,9 +223,10 @@ Two more optional columns:
   nearest exclusive zone whose radius contains it.
 * `Roam=Yes`: the zone's center and radius become an Anytone GPS roaming point.
   With `CodeplugRecipe(anytone_gps_roaming=True)`, `GPSRoaming.CSV` is written
-  for 578 1.21, 878 4.00 and 890 1.05 (up to 32 points), each pointing at its
-  zone's position in the final zone order. Keep roaming zones at the top of the
-  order CSV so those positions stay stable. The minute-column encoding hasn't
+  for 578 1.21 and 1.22, 878 4.00 and 890 1.05, each pointing at its
+  zone's position in the final zone order. The 578 1.22 and 890 hold 16
+  points and the 878 holds 32; extra points are dropped with a warning. Keep
+  roaming zones at the top of the order CSV so those positions stay stable. The minute-column encoding hasn't
   yet been checked against a point entered in CPS.
 
 ### Simplex, GMRS, etc

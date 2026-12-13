@@ -568,7 +568,9 @@ gps_roaming_fields = (
     "Radius(Meter)",
 )
 gps_roaming_filename = "GPSRoaming.CSV"
-GPS_ROAMING_MAX = 32
+# CPS always exports 32 rows. The 578 and 890 only use the first 16 and fill the
+# rest with 0xFF; the 878 uses all 32 and marks empty rows with zone 255.
+GPS_ROAMING_ROWS = 32
 
 SUPPORTED_RADIOS = {
     "578_1_11": dict(
@@ -651,6 +653,8 @@ SUPPORTED_RADIOS = {
         zone_filename=zone_filename,
         talkgroup=talkgroup_fields_578_1_22,
         talkgroup_filename=talkgroup_filename_578_1_11,
+        gps_roaming=True,
+        gps_roaming_slots=16,
         tx_color_code_field="TXCC",
         replace_field_names={
             "Through Mode": "Simplex",
@@ -671,6 +675,7 @@ SUPPORTED_RADIOS = {
         talkgroup=talkgroup_fields_878_4_00,
         talkgroup_filename=talkgroup_filename,
         gps_roaming=True,
+        gps_roaming_empty_zone="255",
         tx_color_code_field="TxCC",
         replace_field_names={
             "Color Code": "RX Color Code",
@@ -690,6 +695,7 @@ SUPPORTED_RADIOS = {
         talkgroup=talkgroup_fields_878_4_00,
         talkgroup_filename=talkgroup_filename_890,
         gps_roaming=True,
+        gps_roaming_slots=16,
         tx_color_code_field="txcc",
         replace_field_names={
             "Color Code": "RX Color Code",
@@ -871,14 +877,21 @@ GPS_ROAMING_EMPTY = {
     "Longtitude Minute1": "00.00",
     "Radius(Meter)": "0",
 }
+# unused memory past the radio's last slot, as CPS exports it
+GPS_ROAMING_FILLER = {
+    field: "255.00" if "Minute" in field else "255" for field in gps_roaming_fields
+}
+GPS_ROAMING_FILLER["Radius(Meter)"] = "33488895"
 
 
-def write_gps_roaming(path, zones, gps_roaming):
+def write_gps_roaming(path, zones, gps_roaming, slots=GPS_ROAMING_ROWS, empty_zone="0"):
     """
     Write GPSRoaming.CSV.
 
     :param zones: the ordered zones written to the radio's zone file
     :param gps_roaming: sequence of (zone_name, latitude, longitude, radius_m)
+    :param slots: roaming points the radio supports; later rows are 0xFF filler
+    :param empty_zone: zone value CPS writes in unused slots
     """
     zone_index = {zone.name: ix for ix, zone in enumerate(zones)}
     rows = []
@@ -889,14 +902,15 @@ def write_gps_roaming(path, zones, gps_roaming):
         rows.append(
             GPSRoaming_to_dict(zone_index[zone_name], latitude, longitude, radius_m)
         )
-    if len(rows) > GPS_ROAMING_MAX:
+    if len(rows) > slots:
         logger.warning(
             "GPS roaming: %d points exceed the radio limit of %d, truncating",
             len(rows),
-            GPS_ROAMING_MAX,
+            slots,
         )
-        rows = rows[:GPS_ROAMING_MAX]
-    rows.extend([GPS_ROAMING_EMPTY] * (GPS_ROAMING_MAX - len(rows)))
+        rows = rows[:slots]
+    rows.extend([dict(GPS_ROAMING_EMPTY, Zone=empty_zone)] * (slots - len(rows)))
+    rows.extend([GPS_ROAMING_FILLER] * (GPS_ROAMING_ROWS - slots))
     with Path(path).open("w", newline="") as f:
         csvw = csv.DictWriter(f, gps_roaming_fields, quoting=csv.QUOTE_ALL)
         csvw.writeheader()
@@ -955,6 +969,10 @@ def Codeplug_to_anytone_csv(cp, output_dir, models=None, gps_roaming=None):
                 csvw.writerow(d)
         if gps_roaming and model.get("gps_roaming"):
             write_gps_roaming(
-                radio_dir / gps_roaming_filename, mcp.zones, gps_roaming
+                radio_dir / gps_roaming_filename,
+                mcp.zones,
+                gps_roaming,
+                slots=model.get("gps_roaming_slots", GPS_ROAMING_ROWS),
+                empty_zone=model.get("gps_roaming_empty_zone", "0"),
             )
         logger.info("Wrote Anytone %s CSV files to '%s'", model_id, radio_dir)
