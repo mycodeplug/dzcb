@@ -28,7 +28,7 @@ def rpt(callsign, lat, lon, freq="146.94000", analog="Yes", field="FM Analog"):
 
 @pytest.mark.parametrize(
     "state,expected",
-    (("Washington", "53"), ("oregon", "41"), ("Idaho", "16"), ("53", "53"), ("6", "06")),
+    (("Washington", "53"), ("oregon", "41"), ("Idaho", "16"), ("53", "53"), ("6", "06"), ("WA", "53"), ("or", "41")),
 )
 def test_state_id(state, expected):
     assert repeaterbook.state_id(state) == expected
@@ -246,3 +246,26 @@ def test_api_records_without_coordinates_refused(monkeypatch, tmp_path, no_rb_en
     prox = ["Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm)", "Here,47.6,-122.3,25,miles,70cm"]
     with pytest.raises(repeaterbook.RepeaterbookError, match="no Lat/Long"):
         repeaterbook.zones_to_k7abd(prox, tmp_path, states=["Washington"])
+
+
+def test_zones_from_exports_argument(tmp_path, no_rb_env):
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    write_export(exports / "r1.csv", export_row("XX1SEA", "444.000000", 47.61, -122.33))
+    (exports / "README.md").write_text("not an export")
+    out = tmp_path / "out"
+    out.mkdir()
+    prox = ["Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm)", "Here,47.6,-122.3,25,miles,70cm"]
+    assert repeaterbook.zones_to_k7abd(prox, out, states=["WA"], exports=exports) == 1
+    assert read_zone(out / "Analog__Here.csv") == ["XX1SEA"]
+
+
+@pytest.mark.parametrize("make", [lambda p: p.mkdir(), lambda p: None])
+def test_empty_or_missing_exports_skip_zones(tmp_path, no_rb_env, make):
+    exports = tmp_path / "exports"
+    make(exports)
+    out = tmp_path / "out"
+    out.mkdir()
+    prox = ["Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm)", "Here,47.6,-122.3,25,miles,70cm"]
+    assert repeaterbook.zones_to_k7abd(prox, out, states=["WA"], exports=exports) == 0
+    assert list(out.iterdir()) == []

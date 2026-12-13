@@ -186,9 +186,11 @@ Without a token, dzcb can read RepeaterBook's website exports instead. Run a
 proximity search on repeaterbook.com while logged in, export the results with
 **Custom CSV** (offered to RepeaterBook subscribers), and include at least
 Callsign, Frequency, Input Frequency, PL Tone, TSQ Tone, City, Landmark, State,
-Latitude, Longitude and FM (analog). Then set:
-
-* `DZCB_REPEATERBOOK_EXPORTS`: one export file, or a folder of `*.csv` exports
+Latitude, Longitude and FM (analog). Then point dzcb at one export file, or a
+folder of `*.csv` exports, with the recipe's `repeaterbook_exports`,
+`--repeaterbook-exports`, or `DZCB_REPEATERBOOK_EXPORTS`. A missing or empty
+folder skips proximity zones, like a missing token, so a git-ignored exports
+folder can sit beside your other inputs.
 
 Rows are merged across files by callsign and output frequency, so overlapping
 searches are fine; rows outside `--repeaterbook-state` are dropped. Exports

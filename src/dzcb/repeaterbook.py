@@ -28,7 +28,8 @@ logger = logging.getLogger(__name__)
 #   DZCB_REPEATERBOOK_UA     User-Agent: app name/version or URL and a contact email
 #
 # Without a token, dzcb can read RepeaterBook's website "Custom CSV" exports
-# instead (logged-in members, personal non-commercial use):
+# instead (logged-in members, personal non-commercial use): a file or folder
+# given as the recipe's repeaterbook_exports (CLI --repeaterbook-exports), or
 #
 #   DZCB_REPEATERBOOK_EXPORTS  a Custom CSV export file, or a folder of them
 #
@@ -132,7 +133,7 @@ def state_id(state):
     if state.isdigit():
         return state.zfill(2)
     try:
-        return STATE_FIPS[state.lower()]
+        return STATE_FIPS[STATE_POSTAL.get(state.upper(), state.lower())]
     except KeyError:
         raise ValueError("Unknown state for RepeaterBook state_id: {!r}".format(state))
 
@@ -260,13 +261,16 @@ def iter_cached_repeaters(states=None, max_age=REPEATERBOOK_CACHE_MAX_AGE):
 
 
 def export_files(path):
-    """Return the export CSV files at path: the file itself, or a folder's *.csv."""
+    """
+    Return the export CSV files at path: the file itself, or a folder's *.csv.
+    A missing path or a folder without CSV files gives an empty list.
+    """
     path = Path(path).expanduser()
     if path.is_dir():
         return sorted(p for p in path.iterdir() if p.suffix.lower() == ".csv")
     if path.is_file():
         return [path]
-    raise RepeaterbookError("RepeaterBook export path not found: {}".format(path))
+    return []
 
 
 def export_row_to_repeater(row):
@@ -335,20 +339,22 @@ def iter_export_repeaters(path, states=None):
         logger.info("Load RepeaterBook export %s: %s new records", export.name, count)
 
 
-def iter_repeaters(states=None):
+def iter_repeaters(states=None, exports=None):
     """
     Yield repeaters from the API when a token is set, otherwise from website
-    exports when DZCB_REPEATERBOOK_EXPORTS is set.
+    exports: the exports path, or DZCB_REPEATERBOOK_EXPORTS.
 
-    :raise RepeaterbookAuthMissing: if neither is configured
+    :raise RepeaterbookAuthMissing: if there is no token and no export CSV
     """
     token = os.environ.get(REPEATERBOOK_TOKEN_ENV, "").strip()
-    exports = os.environ.get(REPEATERBOOK_EXPORTS_ENV, "").strip()
-    if exports and not token:
-        logger.info("Using RepeaterBook website exports from %s", exports)
-        return iter_export_repeaters(exports, states=states)
-    if exports:
-        logger.info("%s is set; ignoring %s", REPEATERBOOK_TOKEN_ENV, REPEATERBOOK_EXPORTS_ENV)
+    exports = exports or os.environ.get(REPEATERBOOK_EXPORTS_ENV, "").strip() or None
+    if exports and token:
+        logger.info("%s is set; ignoring RepeaterBook exports in %s", REPEATERBOOK_TOKEN_ENV, exports)
+    elif exports:
+        if export_files(exports):
+            logger.info("Using RepeaterBook website exports from %s", exports)
+            return iter_export_repeaters(exports, states=states)
+        logger.info("No RepeaterBook export CSV files in %s", exports)
     return iter_cached_repeaters(states=states)
 
 
@@ -499,22 +505,21 @@ def repeater_to_k7abd_row(repeater, zone_name, name_format=None):
     }
 
 
-def zones_to_k7abd(input_csv, output_dir, states=None, name_format=None):
+def zones_to_k7abd(input_csv, output_dir, states=None, name_format=None, exports=None):
     """
     Write one K7ABD analog file per proximity zone.
 
     Repeaters come from the API when DZCB_REPEATERBOOK_TOKEN is set, otherwise
-    from the website exports named by DZCB_REPEATERBOOK_EXPORTS.
+    from website export CSV files in exports (or DZCB_REPEATERBOOK_EXPORTS).
 
     :return: number of zones written; 0 when no RepeaterBook source is configured
     """
     try:
-        repeaters = list(iter_repeaters(states=states))
+        repeaters = list(iter_repeaters(states=states, exports=exports))
     except RepeaterbookAuthMissing as exc:
         logger.warning(
-            "Skipping RepeaterBook proximity zones: %s (or set %s to website exports)",
+            "Skipping RepeaterBook proximity zones: %s (or provide website export CSV files)",
             exc,
-            REPEATERBOOK_EXPORTS_ENV,
         )
         return 0
     check_coordinates(repeaters)
