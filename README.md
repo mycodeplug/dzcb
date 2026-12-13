@@ -191,6 +191,24 @@ Without them, proximity zones are skipped with a warning and the rest of the
 codeplug still builds. RepeaterBook data may not be redistributed without their
 written permission, so don't publish codeplugs that contain it.
 
+Without a token, dzcb can read RepeaterBook's website exports instead. Run a
+proximity search on repeaterbook.com while logged in, export the results with
+**Custom CSV** (offered to RepeaterBook subscribers), and include at least
+Callsign, Frequency, Input Frequency, PL Tone, TSQ Tone, City, Landmark, State,
+Latitude, Longitude and FM (analog). Then point dzcb at one export file, or a
+folder of `*.csv` exports, with the recipe's `repeaterbook_exports`,
+`--repeaterbook-exports`, or `DZCB_REPEATERBOOK_EXPORTS`. A missing or empty
+folder skips proximity zones, like a missing token, so a git-ignored exports
+folder can sit beside your other inputs.
+
+Rows are merged across files by callsign and output frequency, so overlapping
+searches are fine; rows outside `--repeaterbook-state` are dropped. Exports
+without Latitude/Longitude (CHIRP, TravelPlus, the Anytone CPS export) are
+refused, because proximity zones need coordinates. Custom CSV has no Use or
+Operational Status column, so those prox criteria are skipped with a warning.
+RepeaterBook allows exports for the member's own non-commercial use only. A
+token takes precedence when both are set.
+
 States are queried one at a time by FIPS `state_id`, with a 30 second delay
 between requests. Responses are cached in a user and platform-specific cache
 directory for 1 hour, in line with RepeaterBook's retention terms. HTTP 429
