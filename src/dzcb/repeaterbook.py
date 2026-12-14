@@ -346,8 +346,10 @@ def iter_export_repeaters(path, states=None):
     """
     Yield repeaters from RepeaterBook website "Custom CSV" exports.
 
-    Rows are de-duplicated by callsign and output frequency, so overlapping
-    proximity searches can share a folder. With states, rows from other
+    Rows are de-duplicated by callsign, output frequency and site (position
+    to about a kilometer), so overlapping proximity searches can share a
+    folder while one callsign's same frequency at two sites stays two
+    repeaters. With states, rows from other
     states (and other countries) are dropped.
     """
     wanted = None
@@ -374,7 +376,12 @@ def iter_export_repeaters(path, states=None):
                 ):
                     continue
                 try:
-                    key = (repeater["Callsign"].upper(), round(float(repeater["Frequency"]), 4))
+                    key = (
+                        repeater["Callsign"].upper(),
+                        round(float(repeater["Frequency"]), 4),
+                        round(float(repeater["Lat"]), 2),
+                        round(float(repeater["Long"]), 2),
+                    )
                 except ValueError:
                     continue
                 if key in seen:

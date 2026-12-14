@@ -229,6 +229,17 @@ def test_exports_dedupe_and_filter_states(tmp_path, no_rb_env):
     assert calls == ["XX1AAA", "XX1CCC"]
 
 
+def test_exports_keep_same_frequency_at_two_sites(tmp_path, no_rb_env):
+    write_export(
+        tmp_path / "all.csv",
+        export_row("XX1AAA", "145.390000", 47.58, -117.30),
+        export_row("XX1AAA", "145.390000", 46.13, -119.87),
+        export_row("XX1AAA", "145.39", 47.5801, -117.2999),
+    )
+    sites = [(r["Lat"], r["Long"]) for r in repeaterbook.iter_export_repeaters(tmp_path)]
+    assert len(sites) == 2
+
+
 def test_export_without_coordinates_refused(tmp_path, no_rb_env):
     (tmp_path / "chirp.csv").write_text("Location,Name,Frequency\n1,X,146.52\n")
     with pytest.raises(repeaterbook.RepeaterbookError, match="Latitude, Longitude"):
