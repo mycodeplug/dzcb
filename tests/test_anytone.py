@@ -180,6 +180,8 @@ def test_gps_roaming(complex_codeplug, tmp_path):
         (47.61, -122.25, ("47", "0", "36.60", "00.00", "122", "1", "15.00", "00.00")),
         # 47.6062 N = 47 deg 36.3720 min
         (47.6062, -122.3321, ("47", "0", "36.37", "20.00", "122", "1", "19.92", "60.00")),
+        # just under a whole degree rounds up to it, never to 60 minutes
+        (47.9999999, -121.9999999, ("48", "0", "00.00", "00.00", "122", "1", "00.00", "00.00")),
     ),
 )
 def test_gps_roaming_minutes(lat, lon, expected):
