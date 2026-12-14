@@ -46,6 +46,13 @@ def test_talkgroup_metadata_remarks():
         ("Local 1", "POTA", False),
         ("Metro 2", "DVSwitch", False),
         ("Puget Sound", "Washington TAC", False),
+        # from review: abbreviations and generic words must not cause matches
+        ("WA 1", "Walla Walla", False),
+        ("CA 1", "Cascades", False),
+        ("Local 1", "Local Bellevue", False),
+        ("Local 9", "Local", False),
+        ("OR 1", "Oregon Statewide", True),
+        ("BC 1", "British Columbia", True),
     ),
 )
 def test_same_talkgroup(name, bm_name, expected):

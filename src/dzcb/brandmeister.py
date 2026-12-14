@@ -103,15 +103,44 @@ def decode_location(dmrid):
     return state, country
 
 
-_IGNORED_WORDS = {"minute", "limit"}
+# US state and Canadian province abbreviations, expanded before matching so
+# "WA" is compared as "washington" (not as a prefix of "Walla")
+_ABBREVIATIONS = {
+    "al": "alabama", "ak": "alaska", "az": "arizona", "ar": "arkansas",
+    "ca": "california", "co": "colorado", "ct": "connecticut", "de": "delaware",
+    "fl": "florida", "ga": "georgia", "hi": "hawaii", "id": "idaho",
+    "il": "illinois", "in": "indiana", "ia": "iowa", "ks": "kansas",
+    "ky": "kentucky", "la": "louisiana", "me": "maine", "md": "maryland",
+    "ma": "massachusetts", "mi": "michigan", "mn": "minnesota", "ms": "mississippi",
+    "mo": "missouri", "mt": "montana", "ne": "nebraska", "nv": "nevada",
+    "nh": "hampshire", "nj": "jersey", "nm": "mexico", "ny": "york",
+    "nc": "carolina", "nd": "dakota", "oh": "ohio", "ok": "oklahoma",
+    "or": "oregon", "pa": "pennsylvania", "ri": "rhode", "sc": "carolina",
+    "sd": "dakota", "tn": "tennessee", "tx": "texas", "ut": "utah",
+    "vt": "vermont", "va": "virginia", "wa": "washington", "wv": "virginia",
+    "wi": "wisconsin", "wy": "wyoming",
+    "ab": "alberta", "bc": "columbia", "mb": "manitoba", "on": "ontario",
+    "qc": "quebec", "sk": "saskatchewan",
+}
+
+# words that say nothing about which talkgroup it is
+_IGNORED_WORDS = {
+    "minute", "limit", "local", "tac", "talk", "group", "chat", "net", "call",
+    "wide", "area", "all", "the", "and", "of", "new", "north", "south", "east",
+    "west", "united", "states", "usa", "us",
+}
+
+# a prefix match ("Rgnl" in "PNW Rgnl", "PNW" in "PNWR") needs at least this many letters
+_MIN_PREFIX = 3
 
 
 def _words(name):
-    return {
-        w
-        for w in re.findall(r"[a-z0-9]+", name.lower())
-        if len(w) >= 2 and not w.isdigit() and w not in _IGNORED_WORDS
-    }
+    words = set()
+    for w in re.findall(r"[a-z0-9]+", name.lower()):
+        w = _ABBREVIATIONS.get(w, w)
+        if len(w) >= 2 and not w.isdigit() and w not in _IGNORED_WORDS:
+            words.add(w)
+    return words
 
 
 def same_talkgroup(codeplug_name, bm_name):
@@ -120,13 +149,19 @@ def same_talkgroup(codeplug_name, bm_name):
     ID are the same thing.
 
     Other networks (c-Bridge, TGIF...) reuse IDs for unrelated talkgroups, e.g.
-    PNWDigital "Local 1" is 3181, which Brandmeister uses for POTA. The names
-    match when they share a word, or one word abbreviates the other ("WA 1" and
-    "Washington").
+    PNWDigital "Local 1" is 3181, which Brandmeister uses for POTA. State and
+    province abbreviations are expanded first ("WA 1" matches "Washington",
+    not "Walla Walla"), generic words such as "local" are ignored, and then
+    the names match when they share a word, or a word of at least 3 letters
+    begins the other ("PNW" and "PNWR"). A wrong match is worse than none,
+    because it fills in the wrong State and Country.
     """
     for a in _words(codeplug_name):
         for b in _words(bm_name):
-            if a == b or b.startswith(a) or a.startswith(b):
+            if a == b:
+                return True
+            short, long_ = sorted((a, b), key=len)
+            if len(short) >= _MIN_PREFIX and long_.startswith(short):
                 return True
     return False
 
