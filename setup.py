@@ -25,9 +25,9 @@ setuptools.setup(
     package_data={'dzcb': ['data/*.json', 'data/*.csv', 'data/k7abd/*.csv', 'data/farnsworth/*.json', 'data/dmrconfig/*.conf']},
     packages=setuptools.find_packages('src'),
     py_modules=[splitext(basename(path))[0] for path in glob('src/*.py')],
-    python_requires='>=3.7,<4',
+    python_requires='>=3.8,<4',
     setup_requires=[
-        'setuptools_scm >= 3.3',
+        'setuptools_scm >= 8',
     ],
     install_requires=[
         'appdirs==1.4.4',
