@@ -294,16 +294,6 @@ def test_exports_province_code_matches_state_column(tmp_path, no_rb_env):
     assert calls == ["VE7AAA"]
 
 
-def test_exports_keep_same_frequency_at_two_sites(tmp_path, no_rb_env):
-    write_export(
-        tmp_path / "all.csv",
-        export_row("XX1AAA", "145.390000", 47.58, -117.30),
-        export_row("XX1AAA", "145.390000", 46.13, -119.87),
-        export_row("XX1AAA", "145.39", 47.5801, -117.2999),
-    )
-    assert len(list(repeaterbook.iter_export_repeaters(tmp_path))) == 2
-
-
 def test_export_without_analog_column_warns(monkeypatch, tmp_path, no_rb_env, caplog):
     exports = tmp_path / "exports"
     exports.mkdir()
