@@ -391,11 +391,13 @@ class ScanList:
         return cls(name=name, channels=sl_channels)
 
     @classmethod
-    def prune_missing_channels(cls, scanlists, channels):
+    def prune_missing_channels(cls, scanlists, channels, removed=None):
         """
         Return a sequence of new ScanList objects containing only channels in `channels`
+
+        :param removed: identities of channels deliberately removed; see _channel_resolver
         """
-        resolve = _channel_resolver(channels)
+        resolve = _channel_resolver(channels, removed)
         return [
             sl
             for sl in [
@@ -434,12 +436,14 @@ class Zone:
     )
 
     @classmethod
-    def prune_missing_channels(cls, zones, channels):
+    def prune_missing_channels(cls, zones, channels, removed=None):
         """
         Return a sequence of new Zone objects containing only channels in `channels`
+
+        :param removed: identities of channels deliberately removed; see _channel_resolver
         """
 
-        resolve = _channel_resolver(channels)
+        resolve = _channel_resolver(channels, removed)
         return [
             zn
             for zn in [
@@ -533,20 +537,33 @@ class Replacements(Ordering):
         return cls(**f_r_tuples)
 
 
-def _channel_resolver(channels):
+def _channel_resolver(channels, removed=None):
     """
     Return a function mapping a container's channel reference to the matching
     channel in `channels`, or None.
 
     Channel equality ignores the name, so two repeaters with identical RF
     settings in different zones compare equal. Match on identity first so each
-    zone keeps its own channel, then fall back to equality.
+    zone keeps its own channel. The identity is (_uid, channel), not _uid alone,
+    because one K7ABD Digital-Repeaters row is evolved into a channel per
+    talkgroup, and those share a _uid.
+
+    Then fall back to equality. k7abd.Codeplug_from_zone_dicts relies on it:
+    when the same channel (same RF and short name) appears in several zones,
+    Codeplug.channels keeps one copy and the other zones hold equal copies with
+    their own _uid. The fallback is skipped for references whose _uid is in
+    `removed` (channels a filter excluded), so an excluded channel isn't
+    replaced by another repeater with identical RF settings.
     """
     by_identity = {(ch._uid, ch): ch for ch in channels}
     by_eq = {ch: ch for ch in channels}
+    removed = removed or frozenset()
 
     def resolve(ch):
-        return by_identity.get((ch._uid, ch), by_eq.get(ch))
+        hit = by_identity.get((ch._uid, ch))
+        if hit is not None or ch._uid in removed:
+            return hit
+        return by_eq.get(ch)
 
     return resolve
 
@@ -829,10 +846,13 @@ class Codeplug:
         cp["grouplists"] = GroupList.prune_missing_contacts(
             cp["grouplists"], cp["contacts"]
         )
+        # channels this filter removed (exclude, include, ranges, missing
+        # talkgroups) must not be replaced by an equal channel in containers
+        removed = {ch._uid for ch in self.channels} - {ch._uid for ch in cp["channels"]}
         cp["scanlists"] = ScanList.prune_missing_channels(
-            cp["scanlists"], cp["channels"]
+            cp["scanlists"], cp["channels"], removed
         )
-        cp["zones"] = Zone.prune_missing_channels(cp["zones"], cp["channels"])
+        cp["zones"] = Zone.prune_missing_channels(cp["zones"], cp["channels"], removed)
 
         return attr.evolve(self, **cp)
 

@@ -284,3 +284,8 @@ def test_prune_follows_renamed_channels():
         "Portland": ["K7RPT Cedar Mill"],
         "Spokane": ["N7WRQ Mica"],
     }
+
+
+def test_prune_drops_excluded_channel_not_its_same_rf_twin():
+    cp = _same_rf_codeplug().filter(exclude=dzcb.model.Ordering(channels=["K7RPT"]))
+    assert _zone_member_names(cp) == {"Spokane": ["N7WRQ Spokane Mica"]}
