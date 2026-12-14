@@ -217,12 +217,26 @@ responses are retried after `Retry-After`.
 The optional `Analog` column matches either `Analog Capable` or `FM Analog`,
 whichever the API returns. An empty criteria cell matches anything.
 
-The optional `Lead` column moves that many of the zone's highest-scoring
-repeaters to the front, ahead of the distance order, so the first channels are
-the ones most likely to be heard (for example in the middle of the night). The
-score adds Wide Area 3, ARES 2, RACES 2, linked to AllStar/EchoLink/IRLP/WIRES
-2, and SKYWARN, CANWARN and Emergency Power 1 each, using whichever of those
-fields the data has. Repeaters with no score are never promoted.
+The optional `Lead` column puts that many repeaters at the front of the zone,
+ahead of the distance order, so the first channels are the ones most likely to
+be heard (for example in the middle of the night):
+
+* Pinned leads first: `--repeaterbook-leads-csv` (recipe: `repeaterbook_leads`)
+  has the columns `Zone Name`, `Callsign` and `Frequency`. A pinned repeater
+  goes first even if it isn't in the zone (it's taken from the rest of the
+  RepeaterBook data), and optional `Input Frequency`, `PL Tone`, `TSQ Tone`,
+  `City` and `Landmark` columns define one that isn't in RepeaterBook at all.
+  Pins work in route zones too.
+* Then the highest-scoring repeaters, up to `Lead` in total. The score adds
+  Wide Area 3, linked to AllStar/EchoLink/IRLP/WIRES 3, and ARES, RACES,
+  SKYWARN, CANWARN and Emergency Power 1 each, using whichever fields the data
+  has, then subtracts 1 point per 10 miles from the zone center. Repeaters with
+  no flags are never promoted, only one repeater per callsign and site is
+  chosen, and an optional `Lead Bands` column (e.g. `2m;70cm`) limits the
+  bands a scored lead may be on.
+
+RepeaterBook has no measure of how busy a repeater is, so pin the ones local
+hams know are monitored.
 
 #### Route zones
 
@@ -230,7 +244,9 @@ fields the data has. Repeaters with no score are never promoted.
 zone per RepeaterBook website highway or route export, keeping the export's
 order, which is the direction of travel. Its columns are `Zone Name`, `Export`
 (a file name relative to the exports folder), the band column and optional
-criteria such as `Analog`. Keep route exports in a subfolder (e.g.
+criteria such as `Analog`. Several rows may share a zone name, e.g. one
+highway export per state (RepeaterBook exports highways one state at a time);
+their exports are joined in row order without duplicates. Keep route exports in a subfolder (e.g.
 `routes/`) so they stay out of the proximity pool. Route zones need website
 exports; the API has no route search.
 

@@ -304,23 +304,78 @@ def test_empty_or_missing_exports_skip_zones(tmp_path, no_rb_env, make):
 
 def test_repeater_score():
     assert repeaterbook.repeater_score({}) == 0
-    assert repeaterbook.repeater_score({"Wide Area": "Yes", "ARES": "Yes"}) == 5
-    assert repeaterbook.repeater_score({"EchoLink Node": "123", "IRLP Node": "4"}) == 2
+    assert repeaterbook.repeater_score({"Wide Area": "Yes", "ARES": "Yes"}) == 4
+    assert repeaterbook.repeater_score({"EchoLink Node": "123", "IRLP Node": "4"}) == 3
     assert repeaterbook.repeater_score({"ARES": "No", "AllStar Node": "0"}) == 0
+
+
+def lr(call, lat, freq="146.94", **flags):
+    return dict({"Callsign": call, "Frequency": freq, "Lat": str(lat), "Long": "-122.3"}, **flags)
 
 
 def test_lead_order_puts_best_first_then_distance():
     near, mid, far, farther = (
-        {"c": "near"},
-        {"c": "mid", "ARES": "Yes"},
-        {"c": "far", "Wide Area": "Yes", "EchoLink Node": "1"},
-        {"c": "farther", "ARES": "Yes"},
+        lr("NEAR", 47.60),
+        lr("MID", 47.65, ARES="Yes"),
+        lr("FAR", 47.70, **{"Wide Area": "Yes", "EchoLink Node": "1"}),
+        lr("FARTHER", 47.75, ARES="Yes"),
     )
     order = [near, mid, far, farther]
-    assert [r["c"] for r in repeaterbook.lead_order(order, 2)] == ["far", "mid", "near", "farther"]
+    center = (47.60, -122.3)
+    assert [r["Callsign"] for r in repeaterbook.lead_order(order, 2, center=center)] == [
+        "FAR", "MID", "NEAR", "FARTHER",
+    ]
     assert repeaterbook.lead_order(order, 0) == order
     # never promotes repeaters with no score
-    assert [r["c"] for r in repeaterbook.lead_order([near, mid], 2)] == ["mid", "near"]
+    assert [r["Callsign"] for r in repeaterbook.lead_order([near, mid], 2)] == ["MID", "NEAR"]
+
+
+def test_lead_distance_penalty():
+    close = lr("CLOSE", 47.61, **{"Wide Area": "Yes", "EchoLink Node": "1"})
+    remote = lr("REMOTE", 47.95, **{"Wide Area": "Yes", "EchoLink Node": "1", "ARES": "Yes", "RACES": "Yes"})
+    ordered = repeaterbook.lead_order([close, remote], 1, center=(47.60, -122.3))
+    assert ordered[0]["Callsign"] == "CLOSE"  # ~24 mi costs REMOTE more than its 2 flags
+
+
+def test_lead_bands_and_one_per_site():
+    wide = {"Wide Area": "Yes"}
+    a2m = lr("SITE", 47.6, "146.90", **wide)
+    a70 = lr("SITE", 47.6, "443.55", **wide)
+    a125 = lr("OTHER", 47.6, "224.10", **{"Wide Area": "Yes", "ARES": "Yes"})
+    b70 = lr("NEXT", 47.7, "444.00", **wide)
+    bands = repeaterbook._bands("2m;70cm")
+    ordered = repeaterbook.lead_order([a125, a2m, a70, b70], 2, center=(47.6, -122.3), bands=bands)
+    assert [(r["Callsign"], r["Frequency"]) for r in ordered[:2]] == [("SITE", "146.90"), ("NEXT", "444.00")]
+
+
+def test_pins_first_from_zone_pool_or_definition(caplog):
+    inzone = lr("INZONE", 47.6, "147.00")
+    scored = lr("SCORED", 47.6, "146.80", **{"Wide Area": "Yes"})
+    faraway = lr("FARAWAY", 49.0, "146.90")
+    pins = [
+        {"Callsign": "faraway", "Frequency": "146.9"},
+        {"Callsign": "INZONE", "Frequency": "147.000"},
+        {"Callsign": "XX1DEF", "Frequency": "145.11", "Input Frequency": "144.51", "PL Tone": "103.5", "City": "Here"},
+        {"Callsign": "XX1GONE", "Frequency": "145.13"},
+    ]
+    ordered = repeaterbook.lead_order([scored, inzone], 2, pins=pins, pool=[faraway])
+    assert [r["Callsign"] for r in ordered] == ["FARAWAY", "INZONE", "XX1DEF", "SCORED"]
+    defined = ordered[2]
+    row = repeaterbook.repeater_to_k7abd_row(defined, "Z")
+    assert (row[k7abd.TX_FREQ], row[k7abd.CTCSS_ENCODE], row[k7abd.CTCSS_DECODE]) == ("144.51", "103.5", k7abd.OFF)
+    assert "XX1GONE" in caplog.text
+
+
+def test_load_leads():
+    leads = repeaterbook.load_leads([
+        "Zone Name,Callsign,Frequency,Input Frequency",
+        "R6,WX1AAA,146.9,",
+        "RT-1,WX1AAA,146.9,",
+        "R6,WX1BBB,147.0,147.6",
+        ",,,",
+    ])
+    assert [p["Callsign"] for p in leads["R6"]] == ["WX1AAA", "WX1BBB"]
+    assert list(leads) == ["R6", "RT-1"]
 
 
 def test_lead_column_in_zones(tmp_path, no_rb_env):
@@ -346,20 +401,37 @@ def test_route_zones_keep_export_order(tmp_path, no_rb_env):
     exports = tmp_path / "exports"
     (exports / "routes").mkdir(parents=True)
     write_export(
-        exports / "routes" / "hwy.csv",
+        exports / "routes" / "hwy-wa.csv",
         export_row("XX1NTH", "146.740000", 48.9, -122.4),
         export_row("XX1SIX", "53.330000", 48.0, -122.3),
         export_row("XX1DIG", "440.925000", 47.9, -122.3, analog=""),
         export_row("XX1STH", "145.370000", 45.6, -122.4),
     )
+    write_export(
+        exports / "routes" / "hwy-or.csv",
+        export_row("XX1STH", "145.370000", 45.6, -122.4, state="OR"),
+        export_row("XX1ORE", "147.000000", 45.0, -122.9, state="OR"),
+    )
+    write_export(
+        exports / "routes" / "other.csv",
+        export_row("XX1PIN", "146.900000", 47.4, -120.5),
+    )
     routes = [
         "Zone Name,Export,Band(2m;1.25m;70cm),Analog",
-        "Hwy N-S,routes/hwy.csv,2m;1.25m;70cm,Yes",
+        "Hwy N-S,routes/hwy-wa.csv,2m;1.25m;70cm,Yes",
+        "Hwy N-S,routes/hwy-or.csv,2m;1.25m;70cm,Yes",
+        "Hwy N-S,routes/hwy-id.csv,2m;1.25m;70cm,Yes",
+        "Other,routes/other.csv,2m,Yes",
         "Missing,routes/none.csv,2m,Yes",
     ]
+    leads = {"Hwy N-S": [{"Callsign": "XX1PIN", "Frequency": "146.9"}]}
     out = tmp_path / "out"
     out.mkdir()
-    assert repeaterbook.route_zones_to_k7abd(routes, out, exports, states=["WA"]) == 1
-    assert read_zone(out / "Analog__Hwy-N-S.csv") == ["XX1NTH", "XX1STH"]
+    assert repeaterbook.route_zones_to_k7abd(
+        routes, out, exports, states=["WA", "OR"], leads=leads
+    ) == 2
+    # pin first (from another route's export), then WA then OR in order, no duplicates
+    assert read_zone(out / "Analog__Hwy-N-S.csv") == ["XX1PIN", "XX1NTH", "XX1STH", "XX1ORE"]
+    assert not (out / "Analog__Missing.csv").exists()
     # route exports in a subfolder stay out of the proximity pool
     assert list(repeaterbook.iter_export_repeaters(exports)) == []
