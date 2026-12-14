@@ -687,7 +687,12 @@ SUPPORTED_RADIOS["890_1_03"] = SUPPORTED_RADIOS["890_1_05"]
 DEFAULT_SUPPORTED_RADIOS = ("578_1_11", "868_1_39", "878_1_21")
 
 
-def Talkgroup_to_dict(index, talkgroup, metadata=None):
+def Talkgroup_to_dict(index, talkgroup, metadata=None, fields=None):
+    """
+    :param metadata: callable(Talkgroup) -> dict of optional extra columns
+    :param fields: the model's talkgroup columns; metadata columns the model
+        doesn't have (e.g. Country on the 578) are left out
+    """
     d = {
         "No.": str(index + 1),
         "Radio ID": str(talkgroup.dmrid),
@@ -696,7 +701,9 @@ def Talkgroup_to_dict(index, talkgroup, metadata=None):
         "Call Alert": NONE,
     }
     if metadata is not None:
-        d.update(metadata(talkgroup))
+        d.update(
+            (k, v) for k, v in metadata(talkgroup).items() if fields is None or k in fields
+        )
     return d
 
 
@@ -821,6 +828,7 @@ def Codeplug_to_anytone_csv(cp, output_dir, models=None, talkgroup_metadata=None
                         ix,
                         tg,
                         metadata=talkgroup_metadata if len(tg_fields) > 5 else None,
+                        fields=tg_fields,
                     )
                 )
                 csvw.writerow(d)
