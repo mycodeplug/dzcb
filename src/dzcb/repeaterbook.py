@@ -58,7 +58,9 @@ CSV_BAND = "Band(2m;1.25m;70cm)"
 # "Analog" matches whichever analog-capable field the API returns
 CSV_ANALOG = "Analog"
 ANALOG_FIELDS = ("Analog Capable", "FM Analog")
-NON_CRITERIA = (CSV_LAT, CSV_LONG, CSV_DISTANCE, CSV_UNIT, CSV_BAND)
+# Optional proximity CSV column that is not a repeater criterion
+CSV_EXCLUSIVE = "Exclusive"
+NON_CRITERIA = (CSV_LAT, CSV_LONG, CSV_DISTANCE, CSV_UNIT, CSV_BAND, CSV_EXCLUSIVE)
 
 # US states and territories, by FIPS code (RepeaterBook's state_id). Canadian
 # provinces are served by a different endpoint and aren't supported by the API
@@ -419,6 +421,10 @@ def warn_missing_criteria(repeaters, zones):
         )
 
 
+def is_truthy(value):
+    return str(value).strip().lower() in ("yes", "y", "true", "1", "on")
+
+
 def proximity_zones(proximity_zones_csv):
     csvr = csv.DictReader(
         proximity_zones_csv,
@@ -458,8 +464,33 @@ def matches_criteria(repeater, criteria):
     return True
 
 
+def zone_center(zone):
+    return (float(zone[CSV_LAT]), float(zone[CSV_LONG]))
+
+
+def assign_exclusive_zones(candidates):
+    """
+    Map each repeater to the nearest exclusive zone that would take it.
+
+    :param candidates: sequence of (name, zone, repeaters), where repeaters are
+        the ones that zone's radius, bands and criteria already accept. Only
+        zones that accept a repeater compete for it, so a 2 m zone and a 70 cm
+        zone at the same center both keep their repeaters.
+    :return: dict of id(repeater) -> zone name
+    """
+    best = {}
+    for name, zone, repeaters in candidates:
+        center = zone_center(zone)
+        for r in repeaters:
+            distance = geopy.distance.distance(center, (float(r["Lat"]), float(r["Long"])))
+            if id(r) not in best or distance < best[id(r)][1]:
+                best[id(r)] = (name, distance)
+    return {key: name for key, (name, _) in best.items()}
+
+
 def filter_repeaters(repeaters, zone):
     zone = zone.copy()
+    zone.pop(CSV_EXCLUSIVE, None)
     radius = zone.pop(CSV_DISTANCE)
     dunit = zone.pop(CSV_UNIT)
     if radius:
@@ -543,6 +574,9 @@ def zones_to_k7abd(input_csv, output_dir, states=None, name_format=None, exports
     """
     Write one K7ABD analog file per proximity zone.
 
+    Zones marked Exclusive=Yes do not overlap: each repeater goes only to the
+    nearest exclusive zone that accepts it (radius, bands and criteria).
+
     Repeaters come from the API when DZCB_REPEATERBOOK_TOKEN is set, otherwise
     from website export CSV files in exports (or DZCB_REPEATERBOOK_EXPORTS).
 
@@ -559,16 +593,27 @@ def zones_to_k7abd(input_csv, output_dir, states=None, name_format=None, exports
     check_coordinates(repeaters)
     zones = list(proximity_zones(input_csv))
     warn_missing_criteria(repeaters, zones)
+    matched = {name: filter_repeaters(repeaters, zone) for name, _, zone in zones}
+    exclusive = assign_exclusive_zones(
+        [
+            (name, zone, matched[name])
+            for name, _, zone in zones
+            if is_truthy(zone.get(CSV_EXCLUSIVE, ""))
+        ]
+    )
     for name, slug, zone in zones:
         out_file = Path(output_dir) / "Analog__{}.csv".format(slug)
         total_channels = 0
+        zone_repeaters = matched[name]
+        if is_truthy(zone.get(CSV_EXCLUSIVE, "")):
+            zone_repeaters = [r for r in zone_repeaters if exclusive.get(id(r)) == name]
         with open(out_file, "w", newline="") as out:
             csvw = csv.DictWriter(
                 out,
                 fieldnames=k7abd.ANALOG_CSV_FIELDS,
             )
             csvw.writeheader()
-            for repeater in filter_repeaters(repeaters, zone):
+            for repeater in zone_repeaters:
                 csvw.writerow(
                     repeater_to_k7abd_row(
                         repeater, zone_name=name, name_format=name_format
