@@ -53,6 +53,9 @@ def test_talkgroup_metadata_remarks():
         ("Local 9", "Local", False),
         ("OR 1", "Oregon Statewide", True),
         ("BC 1", "British Columbia", True),
+        ("TAC 311", "TAC 311 USA NO NETS!!!", True),
+        ("Net 2", "Net Talkgroup 2", True),
+        ("TAC 310", "TAC 312", False),
     ),
 )
 def test_same_talkgroup(name, bm_name, expected):

@@ -134,6 +134,11 @@ _IGNORED_WORDS = {
 _MIN_PREFIX = 3
 
 
+def _tokens(name):
+    """Every word and number in a name, abbreviations expanded."""
+    return [_ABBREVIATIONS.get(w, w) for w in re.findall(r"[a-z0-9]+", name.lower())]
+
+
 def _words(name):
     words = set()
     for w in re.findall(r"[a-z0-9]+", name.lower()):
@@ -153,9 +158,15 @@ def same_talkgroup(codeplug_name, bm_name):
     province abbreviations are expanded first ("WA 1" matches "Washington",
     not "Walla Walla"), generic words such as "local" are ignored, and then
     the names match when they share a word, or a word of at least 3 letters
-    begins the other ("PNW" and "PNWR"). A wrong match is worse than none,
+    begins the other ("PNW" and "PNWR"). Names made only of generic words and
+    numbers ("TAC 311", "Net 2") match when every one of their words and
+    numbers is in the Brandmeister name ("TAC 311 USA NO NETS!!!"), so
+    "Local 9" still doesn't match "Local". A wrong match is worse than none,
     because it fills in the wrong State and Country.
     """
+    tokens = _tokens(codeplug_name)
+    if tokens and set(tokens) <= set(_tokens(bm_name)):
+        return True
     for a in _words(codeplug_name):
         for b in _words(bm_name):
             if a == b:
