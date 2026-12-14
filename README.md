@@ -176,8 +176,10 @@ The fields after Band are optional and correspond directly to the field names
 and values in the [Repeaterbook API](https://www.repeaterbook.com/wiki/doku.php?id=api)
 (see examples).
 
-`--repeaterbook-state` is a space-separated list of US states or Canadian
-provinces that should be included in the proximity search. Including more
+`--repeaterbook-state` is a space-separated list of US states or territories
+(name, postal code or FIPS number) that should be included in the proximity
+search. Canadian provinces aren't served by the state_id API; with website
+exports, give the code used in the export's State column (e.g. `BC`). Including more
 states will increase the time required to generate the codeplug.
 
 RepeaterBook's export API only answers approved applications (since
@@ -201,7 +203,7 @@ folder of `*.csv` exports, with the recipe's `repeaterbook_exports`,
 folder skips proximity zones, like a missing token, so a git-ignored exports
 folder can sit beside your other inputs.
 
-Rows are merged across files by callsign and output frequency, so overlapping
+Rows are merged across files by callsign, output frequency and site, so overlapping
 searches are fine; rows outside `--repeaterbook-state` are dropped. Exports
 without Latitude/Longitude (CHIRP, TravelPlus, the Anytone CPS export) are
 refused, because proximity zones need coordinates. Custom CSV has no Use or
@@ -213,6 +215,10 @@ States are queried one at a time by FIPS `state_id`, with a 30 second delay
 between requests. Responses are cached in a user and platform-specific cache
 directory for 1 hour, in line with RepeaterBook's retention terms. HTTP 429
 responses are retried after `Retry-After`.
+
+The optional `Exclusive` column keeps zones from overlapping: each repeater
+goes only to the nearest `Exclusive=Yes` zone whose radius, bands and other
+criteria accept it. Zones without it still get every repeater in range.
 
 The optional `Analog` column matches either `Analog Capable` or `FM Analog`,
 whichever the API returns. An empty criteria cell matches anything.
@@ -233,19 +239,15 @@ Longview WA UHF 35mi,46.13819885,-122.93800354,35,miles,70cm,OPEN,On-Air
 
 (it's easy to search on repeaterbook and copy the info from the URL!)
 
-#### Non-overlapping regions and GPS roaming
+#### GPS roaming
 
-Two more optional columns:
-
-* `Exclusive=Yes`: exclusive zones don't overlap. Each repeater goes only to the
-  nearest exclusive zone whose radius contains it.
-* `Roam=Yes`: the zone's center and radius become an Anytone GPS roaming point.
-  With `CodeplugRecipe(anytone_gps_roaming=True)`, `GPSRoaming.CSV` is written
-  for 578 1.21 and 1.22, 878 4.00 and 890 1.05, each pointing at its
-  zone's position in the final zone order. The 578 1.22 and 890 hold 16
-  points and the 878 holds 32; extra points are dropped with a warning. Keep
-  roaming zones at the top of the order CSV so those positions stay stable. The minute-column encoding hasn't
-  yet been checked against a point entered in CPS.
+With the optional `Roam=Yes` column, the zone's center and radius become an
+Anytone GPS roaming point. With `CodeplugRecipe(anytone_gps_roaming=True)`, `GPSRoaming.CSV` is written
+for 578 1.21 and 1.22, 878 4.00 and 890 1.05, each pointing at its zone's
+position in the final zone order. The 578 1.22 and 890 hold 16 points and the
+878 holds 32; extra points are dropped with a warning. Keep roaming zones at
+the top of the order CSV so those positions stay stable. The minute-column
+encoding hasn't yet been checked against a point entered in CPS.
 
 ### Simplex, GMRS, etc
 

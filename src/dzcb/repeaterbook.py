@@ -63,7 +63,9 @@ CSV_ANALOG = "Analog"
 ANALOG_FIELDS = ("Analog Capable", "FM Analog")
 NON_CRITERIA = (CSV_LAT, CSV_LONG, CSV_DISTANCE, CSV_UNIT, CSV_BAND, CSV_EXCLUSIVE, CSV_ROAM)
 
-# US states and territories, plus Canadian provinces as RepeaterBook numbers them
+# US states and territories, by FIPS code (RepeaterBook's state_id). Canadian
+# provinces are served by a different endpoint and aren't supported by the API
+# path; see state_id.
 STATE_FIPS = {
     "alabama": "01", "alaska": "02", "arizona": "04", "arkansas": "05",
     "california": "06", "colorado": "08", "connecticut": "09", "delaware": "10",
@@ -98,6 +100,13 @@ STATE_POSTAL = {
     "UT": "utah", "VT": "vermont", "VA": "virginia", "WA": "washington",
     "WV": "west virginia", "WI": "wisconsin", "WY": "wyoming",
     "PR": "puerto rico", "GU": "guam", "VI": "virgin islands",
+}
+
+CANADIAN_PROVINCES = {
+    "AB": "alberta", "BC": "british columbia", "MB": "manitoba", "NB": "new brunswick",
+    "NL": "newfoundland and labrador", "NS": "nova scotia", "NT": "northwest territories",
+    "NU": "nunavut", "ON": "ontario", "PE": "prince edward island", "QC": "quebec",
+    "SK": "saskatchewan", "YT": "yukon",
 }
 
 # Website "Custom CSV" export columns -> API field names used by dzcb.
@@ -138,7 +147,23 @@ def state_id(state):
     try:
         return STATE_FIPS[STATE_POSTAL.get(state.upper(), state.lower())]
     except KeyError:
-        raise ValueError("Unknown state for RepeaterBook state_id: {!r}".format(state))
+        pass
+    if state.upper() in CANADIAN_PROVINCES or state.lower() in CANADIAN_PROVINCES.values():
+        raise ValueError(
+            "RepeaterBook's state_id export covers US states and territories only; "
+            "{!r} is a Canadian province. Use a website export that includes it "
+            "instead (rows are matched on their State column).".format(state)
+        )
+    raise ValueError("Unknown state for RepeaterBook state_id: {!r}".format(state))
+
+
+def _state_key(state):
+    """Comparable form of a state given as a name, postal code or FIPS number."""
+    try:
+        return state_id(state)
+    except ValueError:
+        state = str(state).strip()
+        return CANADIAN_PROVINCES.get(state.upper(), state.lower())
 
 
 def request_headers():
@@ -293,26 +318,23 @@ def export_row_to_repeater(row):
 
 
 def state_matches(repeater_state, wanted):
-    """True if an export State value (postal code or name) is in wanted names."""
-    state = str(repeater_state).strip()
-    name = STATE_POSTAL.get(state.upper(), state.lower())
-    return name in wanted
+    """True if an export State value (postal code or name) is in wanted, a set of _state_key values."""
+    return _state_key(repeater_state) in wanted
 
 
 def iter_export_repeaters(path, states=None):
     """
     Yield repeaters from RepeaterBook website "Custom CSV" exports.
 
-    Rows are de-duplicated by callsign and output frequency, so overlapping
-    proximity searches can share a folder. With states, rows from other
+    Rows are de-duplicated by callsign, output frequency and site (position
+    to about a kilometer), so overlapping proximity searches can share a
+    folder while one callsign's same frequency at two sites stays two
+    repeaters. With states, rows from other
     states (and other countries) are dropped.
     """
     wanted = None
     if states:
-        wanted = {
-            STATE_POSTAL.get(str(s).strip().upper(), str(s).strip().lower())
-            for s in states
-        }
+        wanted = {_state_key(s) for s in states}
     seen = set()
     for export in export_files(path):
         with export.open(newline="", encoding="utf-8-sig") as f:
@@ -331,7 +353,12 @@ def iter_export_repeaters(path, states=None):
                 ):
                     continue
                 try:
-                    key = (repeater["Callsign"].upper(), round(float(repeater["Frequency"]), 4))
+                    key = (
+                        repeater["Callsign"].upper(),
+                        round(float(repeater["Frequency"]), 4),
+                        round(float(repeater["Lat"]), 2),
+                        round(float(repeater["Long"]), 2),
+                    )
                 except ValueError:
                     continue
                 if key in seen:
@@ -378,7 +405,14 @@ def warn_missing_criteria(repeaters, zones):
     criteria = set()
     for _, _, zone in zones:
         criteria.update(k for k, v in zone.items() if v and k not in NON_CRITERIA)
-    criteria.discard(CSV_ANALOG)
+    if CSV_ANALOG in criteria:
+        criteria.discard(CSV_ANALOG)
+        if not any(f in r for r in exports for f in ANALOG_FIELDS):
+            logger.warning(
+                "RepeaterBook exports have no FM (analog) column, so the prox.csv Analog "
+                "criterion matches no repeater and those zones will be empty. Add "
+                "FM (analog) to the Custom CSV export."
+            )
     missing = sorted(c for c in criteria if not any(c in r for r in exports))
     if missing:
         logger.warning(
@@ -386,6 +420,10 @@ def warn_missing_criteria(repeaters, zones):
             "applied. Add them to the Custom CSV export if RepeaterBook offers them.",
             ", ".join(missing),
         )
+
+
+def is_truthy(value):
+    return str(value).strip().lower() in ("yes", "y", "true", "1", "on")
 
 
 def proximity_zones(proximity_zones_csv):
@@ -444,32 +482,24 @@ def zone_radius(zone):
     )
 
 
-def assign_exclusive_zones(repeaters, zones):
+def assign_exclusive_zones(candidates):
     """
-    Map each repeater to the nearest exclusive zone that contains it.
+    Map each repeater to the nearest exclusive zone that would take it.
 
-    :param zones: sequence of (name, zone) for zones with Exclusive=Yes
+    :param candidates: sequence of (name, zone, repeaters), where repeaters are
+        the ones that zone's radius, bands and criteria already accept. Only
+        zones that accept a repeater compete for it, so a 2 m zone and a 70 cm
+        zone at the same center both keep their repeaters.
     :return: dict of id(repeater) -> zone name
     """
-    assigned = {}
-    if not zones:
-        return assigned
-    centers = [(name, zone_center(zone), zone_radius(zone)) for name, zone in zones]
-    for r in repeaters:
-        try:
-            coords = (float(r["Lat"]), float(r["Long"]))
-        except (KeyError, TypeError, ValueError):
-            continue
-        best = None
-        for name, center, radius in centers:
-            distance = geopy.distance.distance(center, coords)
-            if radius is not None and distance > radius:
-                continue
-            if best is None or distance < best[1]:
-                best = (name, distance)
-        if best is not None:
-            assigned[id(r)] = best[0]
-    return assigned
+    best = {}
+    for name, zone, repeaters in candidates:
+        center = zone_center(zone)
+        for r in repeaters:
+            distance = geopy.distance.distance(center, (float(r["Lat"]), float(r["Long"])))
+            if id(r) not in best or distance < best[id(r)][1]:
+                best[id(r)] = (name, distance)
+    return {key: name for key, (name, _) in best.items()}
 
 
 def filter_repeaters(repeaters, zone):
@@ -574,7 +604,7 @@ def zones_to_k7abd(input_csv, output_dir, states=None, name_format=None, exports
     Write one K7ABD analog file per proximity zone.
 
     Zones marked Exclusive=Yes do not overlap: each repeater goes only to the
-    nearest exclusive zone that contains it.
+    nearest exclusive zone that accepts it (radius, bands and criteria).
 
     Repeaters come from the API when DZCB_REPEATERBOOK_TOKEN is set, otherwise
     from website export CSV files in exports (or DZCB_REPEATERBOOK_EXPORTS).
@@ -592,24 +622,27 @@ def zones_to_k7abd(input_csv, output_dir, states=None, name_format=None, exports
     check_coordinates(repeaters)
     zones = list(proximity_zones(input_csv))
     warn_missing_criteria(repeaters, zones)
+    matched = {name: filter_repeaters(repeaters, zone) for name, _, zone in zones}
     exclusive = assign_exclusive_zones(
-        repeaters,
-        [(name, zone) for name, _, zone in zones if is_truthy(zone.get(CSV_EXCLUSIVE, ""))],
+        [
+            (name, zone, matched[name])
+            for name, _, zone in zones
+            if is_truthy(zone.get(CSV_EXCLUSIVE, ""))
+        ]
     )
     for name, slug, zone in zones:
         out_file = Path(output_dir) / "Analog__{}.csv".format(slug)
         total_channels = 0
+        zone_repeaters = matched[name]
         if is_truthy(zone.get(CSV_EXCLUSIVE, "")):
-            zone_repeaters = [r for r in repeaters if exclusive.get(id(r)) == name]
-        else:
-            zone_repeaters = repeaters
+            zone_repeaters = [r for r in zone_repeaters if exclusive.get(id(r)) == name]
         with open(out_file, "w", newline="") as out:
             csvw = csv.DictWriter(
                 out,
                 fieldnames=k7abd.ANALOG_CSV_FIELDS,
             )
             csvw.writeheader()
-            for repeater in filter_repeaters(zone_repeaters, zone):
+            for repeater in zone_repeaters:
                 csvw.writerow(
                     repeater_to_k7abd_row(
                         repeater, zone_name=name, name_format=name_format
