@@ -1,0 +1,322 @@
+"""
+RepeaterBook authenticated export API, state_id and exclusive proximity zones.
+"""
+import json
+
+import pytest
+
+from dzcb import k7abd
+from dzcb import repeaterbook
+
+
+def rpt(callsign, lat, lon, freq="146.94000", analog="Yes", field="FM Analog"):
+    return {
+        "Callsign": callsign,
+        "Nearest City": "City",
+        "Landmark": "",
+        "Frequency": freq,
+        "Input Freq": "146.34000",
+        "PL": "103.5",
+        "TSQ": "",
+        "Lat": str(lat),
+        "Long": str(lon),
+        "Use": "OPEN",
+        "Operational Status": "On-air",
+        field: analog,
+    }
+
+
+@pytest.mark.parametrize(
+    "state,expected",
+    (("Washington", "53"), ("oregon", "41"), ("Idaho", "16"), ("53", "53"), ("6", "06"), ("WA", "53"), ("or", "41")),
+)
+def test_state_id(state, expected):
+    assert repeaterbook.state_id(state) == expected
+
+
+def test_state_id_unknown():
+    with pytest.raises(ValueError):
+        repeaterbook.state_id("Atlantis")
+
+
+@pytest.mark.parametrize("province", ["BC", "British Columbia", "ontario"])
+def test_state_id_province_explains(province):
+    with pytest.raises(ValueError, match="Canadian province"):
+        repeaterbook.state_id(province)
+
+
+def test_request_headers(monkeypatch):
+    monkeypatch.setenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, "rbuapp_abc")
+    monkeypatch.setenv(repeaterbook.REPEATERBOOK_UA_ENV, "dzcb-test/1.0 (+https://example.org; a@example.org)")
+    assert repeaterbook.request_headers() == {
+        "X-RB-App-Token": "rbuapp_abc",
+        "User-Agent": "dzcb-test/1.0 (+https://example.org; a@example.org)",
+    }
+
+
+@pytest.mark.parametrize("missing", ("token", "ua"))
+def test_request_headers_missing(monkeypatch, missing):
+    monkeypatch.setenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, "rbuapp_abc")
+    monkeypatch.setenv(repeaterbook.REPEATERBOOK_UA_ENV, "ua")
+    env = repeaterbook.REPEATERBOOK_TOKEN_ENV if missing == "token" else repeaterbook.REPEATERBOOK_UA_ENV
+    monkeypatch.delenv(env)
+    with pytest.raises(repeaterbook.RepeaterbookAuthMissing):
+        repeaterbook.request_headers()
+
+
+class FakeResponse:
+    def __init__(self, status_code, body, headers=None):
+        self.status_code = status_code
+        self._body = body
+        self.headers = headers or {}
+        self.text = json.dumps(body)
+
+    def json(self):
+        return self._body
+
+
+def test_fetch_json_sends_token_without_redirects(monkeypatch):
+    calls = []
+
+    def fake_get(url, headers, allow_redirects, timeout):
+        calls.append((url, headers, allow_redirects))
+        return FakeResponse(200, {"count": 0, "results": []})
+
+    monkeypatch.setattr(repeaterbook, "REPEATERBOOK_API_DELAY", 0)
+    monkeypatch.setattr(repeaterbook.requests, "get", fake_get)
+    headers = {"X-RB-App-Token": "t", "User-Agent": "ua"}
+    assert repeaterbook.fetch_json("https://x/export.php?state_id=53", headers) == {
+        "count": 0,
+        "results": [],
+    }
+    assert calls == [("https://x/export.php?state_id=53", headers, False)]
+
+
+@pytest.mark.parametrize(
+    "response,message",
+    (
+        (FakeResponse(401, {"error": "auth_invalid"}), "auth_invalid"),
+        (FakeResponse(302, {}, {"Location": "https://elsewhere"}), "redirected"),
+        (FakeResponse(200, {"error": "ua_mismatch"}), "no results"),
+    ),
+)
+def test_fetch_json_errors(monkeypatch, response, message):
+    monkeypatch.setattr(repeaterbook, "REPEATERBOOK_API_DELAY", 0)
+    monkeypatch.setattr(repeaterbook.requests, "get", lambda *a, **kw: response)
+    with pytest.raises(repeaterbook.RepeaterbookError, match=message):
+        repeaterbook.fetch_json("https://x", {})
+
+
+def test_zones_skipped_without_token(monkeypatch, tmp_path):
+    monkeypatch.delenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, raising=False)
+    monkeypatch.setattr(
+        repeaterbook, "cached_json", lambda url, max_age, headers: repeaterbook.request_headers()
+    )
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm)",
+        "Here,47.6,-122.3,25,miles,2m",
+    ]
+    assert repeaterbook.zones_to_k7abd(prox, tmp_path, states=["Washington"]) == 0
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("field", ("FM Analog", "Analog Capable"))
+def test_analog_criteria_matches_either_field(field):
+    assert repeaterbook.matches_criteria(rpt("A", 47.6, -122.3, field=field), {"Analog": "Yes"})
+    assert not repeaterbook.matches_criteria(
+        rpt("D", 47.6, -122.3, analog="No", field=field), {"Analog": "Yes"}
+    )
+    # an empty criteria column matches anything
+    assert repeaterbook.matches_criteria(rpt("D", 47.6, -122.3, analog="No"), {"Analog": ""})
+
+
+def read_zone(path):
+    import csv
+
+    with path.open(newline="") as f:
+        return [r[k7abd.CHANNEL_NAME].split()[0] for r in csv.DictReader(f)]
+
+
+# Header of RepeaterBook's website "Custom CSV" export (rows below are made up)
+EXPORT_HEADER = (
+    'Callsign,"Frequency (MHz)","Input Frequency (MHz)","Offset (MHz)",Tone,City,County,'
+    "State,Country,Landmark,Latitude,Longitude,ARES,RACES,SKYWARN,CANWARN,"
+    '"FM (analog)",DMR,"DMR Color Code",NXDN,"NXDN RAN","Wide Area","PL Tone",'
+    '"Distance (mi)","Bearing (degrees true)","TSQ Tone","AllStar Node","EchoLink Node",'
+    '"IRLP Node","WIRES-X Node",WIRES-X'
+)
+
+
+def export_row(call, freq, lat, lon, state="WA", analog="Yes", pl="100.0", tsq="CSQ"):
+    return (
+        "{call},{freq},{inp},5,{pl},Testville,King,{state},US,Hill,{lat},{lon},"
+        ",,,,{analog},,0,,0,,{pl},0.00,0.0,{tsq},,,,,"
+    ).format(call=call, freq=freq, inp=float(freq) + 5, pl=pl, state=state,
+             lat=lat, lon=lon, analog=analog, tsq=tsq)
+
+
+def write_export(path, *rows):
+    path.write_text("\n".join((EXPORT_HEADER,) + rows) + "\n")
+    return path
+
+
+@pytest.fixture
+def no_rb_env(monkeypatch):
+    for env in (
+        repeaterbook.REPEATERBOOK_TOKEN_ENV,
+        repeaterbook.REPEATERBOOK_UA_ENV,
+        repeaterbook.REPEATERBOOK_EXPORTS_ENV,
+    ):
+        monkeypatch.delenv(env, raising=False)
+
+
+def test_export_row_maps_to_api_fields(tmp_path, no_rb_env):
+    write_export(tmp_path / "a.csv", export_row("XX1AAA", "444.000000", 47.6, -122.3))
+    (r,) = repeaterbook.iter_export_repeaters(tmp_path)
+    assert r["Frequency"] == "444.000000"
+    assert r["Input Freq"] == "449.0"
+    assert (r["Lat"], r["Long"]) == ("47.6", "-122.3")
+    assert r["Nearest City"] == "Testville"
+    assert r["Landmark"] == "Hill"
+    assert r["Analog Capable"] == "Yes"
+    assert (r["PL"], r["TSQ"]) == ("100.0", "CSQ")
+    row = repeaterbook.repeater_to_k7abd_row(r, "Z")
+    assert row[k7abd.CHANNEL_NAME] == "XX1AAA Testville Hill"
+    assert row[k7abd.CTCSS_DECODE] == k7abd.OFF
+    assert row[k7abd.CTCSS_ENCODE] == "100.0"
+
+
+def test_exports_dedupe_and_filter_states(tmp_path, no_rb_env):
+    write_export(
+        tmp_path / "r1.csv",
+        export_row("XX1AAA", "444.000000", 47.6, -122.3),
+        export_row("XX1BBB", "146.900000", 48.4, -123.4, state="BC"),
+    )
+    write_export(
+        tmp_path / "r2.csv",
+        export_row("xx1aaa", "444.0", 47.6, -122.3),
+        export_row("XX1CCC", "147.000000", 45.5, -122.6, state="OR"),
+    )
+    (tmp_path / "notes.txt").write_text("ignored")
+    calls = [
+        r["Callsign"]
+        for r in repeaterbook.iter_export_repeaters(tmp_path, states=["Washington", "oregon"])
+    ]
+    assert calls == ["XX1AAA", "XX1CCC"]
+
+
+def test_export_without_coordinates_refused(tmp_path, no_rb_env):
+    (tmp_path / "chirp.csv").write_text("Location,Name,Frequency\n1,X,146.52\n")
+    with pytest.raises(repeaterbook.RepeaterbookError, match="Latitude, Longitude"):
+        list(repeaterbook.iter_export_repeaters(tmp_path))
+
+
+@pytest.mark.parametrize("states", [["53"], ["WA"], ["washington"], [53]])
+def test_exports_states_any_form(tmp_path, no_rb_env, states):
+    write_export(
+        tmp_path / "a.csv",
+        export_row("XX1AAA", "444.000000", 47.6, -122.3),
+        export_row("XX1CCC", "147.000000", 45.5, -122.6, state="OR"),
+    )
+    calls = [r["Callsign"] for r in repeaterbook.iter_export_repeaters(tmp_path, states=states)]
+    assert calls == ["XX1AAA"]
+
+
+def test_exports_province_code_matches_state_column(tmp_path, no_rb_env):
+    write_export(tmp_path / "a.csv", export_row("VE7AAA", "146.940000", 49.2, -123.1, state="BC"))
+    calls = [r["Callsign"] for r in repeaterbook.iter_export_repeaters(tmp_path, states=["BC"])]
+    assert calls == ["VE7AAA"]
+
+
+def test_exports_keep_same_frequency_at_two_sites(tmp_path, no_rb_env):
+    write_export(
+        tmp_path / "all.csv",
+        export_row("XX1AAA", "145.390000", 47.58, -117.30),
+        export_row("XX1AAA", "145.390000", 46.13, -119.87),
+        export_row("XX1AAA", "145.39", 47.5801, -117.2999),
+    )
+    assert len(list(repeaterbook.iter_export_repeaters(tmp_path))) == 2
+
+
+def test_export_without_analog_column_warns(monkeypatch, tmp_path, no_rb_env, caplog):
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    (exports / "a.csv").write_text(
+        EXPORT_HEADER.replace('"FM (analog)"', '"Something Else"') + "\n"
+        + export_row("XX1SEA", "444.000000", 47.61, -122.33) + "\n"
+    )
+    monkeypatch.setenv(repeaterbook.REPEATERBOOK_EXPORTS_ENV, str(exports))
+    out = tmp_path / "out"
+    out.mkdir()
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Analog",
+        "Seattle,47.61,-122.33,10,miles,2m;70cm,Yes",
+    ]
+    repeaterbook.zones_to_k7abd(prox, out, states=["WA"])
+    assert "no FM (analog) column" in caplog.text
+
+
+def test_zones_from_exports(monkeypatch, tmp_path, no_rb_env, caplog):
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    write_export(
+        exports / "seattle.csv",
+        export_row("XX1SEA", "444.000000", 47.61, -122.33),
+        export_row("XX1DIG", "443.000000", 47.60, -122.32, analog=""),
+        export_row("XX1TAC", "146.900000", 47.25, -122.44),
+    )
+    monkeypatch.setenv(repeaterbook.REPEATERBOOK_EXPORTS_ENV, str(exports))
+    out = tmp_path / "out"
+    out.mkdir()
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Use,Operational Status,Analog",
+        "Seattle,47.61,-122.33,10,miles,2m;70cm,OPEN,On-Air,Yes",
+        "Tacoma,47.25,-122.44,10,miles,2m;70cm,OPEN,On-Air,Yes",
+    ]
+    assert repeaterbook.zones_to_k7abd(prox, out, states=["Washington"]) == 2
+    assert read_zone(out / "Analog__Seattle.csv") == ["XX1SEA"]
+    assert read_zone(out / "Analog__Tacoma.csv") == ["XX1TAC"]
+    assert "Operational Status, Use" in caplog.text
+
+
+def test_token_wins_over_exports(monkeypatch, tmp_path, no_rb_env):
+    monkeypatch.setenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, "t")
+    monkeypatch.setenv(repeaterbook.REPEATERBOOK_EXPORTS_ENV, str(tmp_path))
+    monkeypatch.setattr(
+        repeaterbook, "iter_cached_repeaters", lambda states: iter(["api"])
+    )
+    assert list(repeaterbook.iter_repeaters(["Washington"])) == ["api"]
+
+
+def test_api_records_without_coordinates_refused(monkeypatch, tmp_path, no_rb_env):
+    monkeypatch.setattr(
+        repeaterbook,
+        "iter_cached_repeaters",
+        lambda states: iter([{"Callsign": "XX1AAA", "Frequency": "444.0"}]),
+    )
+    prox = ["Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm)", "Here,47.6,-122.3,25,miles,70cm"]
+    with pytest.raises(repeaterbook.RepeaterbookError, match="no Lat/Long"):
+        repeaterbook.zones_to_k7abd(prox, tmp_path, states=["Washington"])
+
+
+def test_zones_from_exports_argument(tmp_path, no_rb_env):
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    write_export(exports / "r1.csv", export_row("XX1SEA", "444.000000", 47.61, -122.33))
+    (exports / "README.md").write_text("not an export")
+    out = tmp_path / "out"
+    out.mkdir()
+    prox = ["Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm)", "Here,47.6,-122.3,25,miles,70cm"]
+    assert repeaterbook.zones_to_k7abd(prox, out, states=["WA"], exports=exports) == 1
+    assert read_zone(out / "Analog__Here.csv") == ["XX1SEA"]
+
+
+@pytest.mark.parametrize("make", [lambda p: p.mkdir(), lambda p: None])
+def test_empty_or_missing_exports_skip_zones(tmp_path, no_rb_env, make):
+    exports = tmp_path / "exports"
+    make(exports)
+    out = tmp_path / "out"
+    out.mkdir()
+    prox = ["Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm)", "Here,47.6,-122.3,25,miles,70cm"]
+    assert repeaterbook.zones_to_k7abd(prox, out, states=["WA"], exports=exports) == 0
+    assert list(out.iterdir()) == []
