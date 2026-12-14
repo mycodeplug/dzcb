@@ -39,6 +39,12 @@ def test_state_id_unknown():
         repeaterbook.state_id("Atlantis")
 
 
+@pytest.mark.parametrize("province", ["BC", "British Columbia", "ontario"])
+def test_state_id_province_explains(province):
+    with pytest.raises(ValueError, match="Canadian province"):
+        repeaterbook.state_id(province)
+
+
 def test_request_headers(monkeypatch):
     monkeypatch.setenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, "rbuapp_abc")
     monkeypatch.setenv(repeaterbook.REPEATERBOOK_UA_ENV, "dzcb-test/1.0 (+https://example.org; a@example.org)")
@@ -114,11 +120,14 @@ def test_zones_skipped_without_token(monkeypatch, tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-def read_zone(path):
-    import csv
-
-    with path.open(newline="") as f:
-        return [r[k7abd.CHANNEL_NAME].split()[0] for r in csv.DictReader(f)]
+@pytest.mark.parametrize("field", ("FM Analog", "Analog Capable"))
+def test_analog_criteria_matches_either_field(field):
+    assert repeaterbook.matches_criteria(rpt("A", 47.6, -122.3, field=field), {"Analog": "Yes"})
+    assert not repeaterbook.matches_criteria(
+        rpt("D", 47.6, -122.3, analog="No", field=field), {"Analog": "Yes"}
+    )
+    # an empty criteria column matches anything
+    assert repeaterbook.matches_criteria(rpt("D", 47.6, -122.3, analog="No"), {"Analog": ""})
 
 
 def test_exclusive_zones_do_not_overlap(monkeypatch, tmp_path):
@@ -132,10 +141,10 @@ def test_exclusive_zones_do_not_overlap(monkeypatch, tmp_path):
     ]
     monkeypatch.setattr(repeaterbook, "iter_cached_repeaters", lambda states: iter(repeaters))
     prox = [
-        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Analog,Exclusive,Roam",
-        "Seattle,47.61,-122.33,40,miles,2m,Yes,Yes,Yes",
-        "Tacoma,47.25,-122.44,40,miles,2m,Yes,Yes,Yes",
-        "Overlap,47.61,-122.33,40,miles,2m,,,",
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Analog,Exclusive",
+        "Seattle,47.61,-122.33,40,miles,2m,Yes,Yes",
+        "Tacoma,47.25,-122.44,40,miles,2m,Yes,Yes",
+        "Overlap,47.61,-122.33,40,miles,2m,,",
     ]
     assert repeaterbook.zones_to_k7abd(prox, tmp_path, states=["Washington"]) == 3
     seattle = read_zone(tmp_path / "Analog__Seattle.csv")
@@ -143,9 +152,31 @@ def test_exclusive_zones_do_not_overlap(monkeypatch, tmp_path):
     overlap = read_zone(tmp_path / "Analog__Overlap.csv")
     assert set(seattle) == {"SEA", "BEL", "NEW"}
     assert set(tacoma) == {"TAC", "FED"}
-    assert not set(seattle) & set(tacoma)
     # non-exclusive zones still include everything in range, any mode
     assert set(overlap) == {"SEA", "BEL", "TAC", "FED", "DMR", "NEW"}
+
+
+def test_exclusive_zones_only_compete_when_criteria_match(monkeypatch, tmp_path):
+    repeaters = [
+        rpt("VHF", 47.61, -122.33, freq="146.960"),
+        rpt("UHF", 47.61, -122.33, freq="444.550"),
+    ]
+    monkeypatch.setattr(repeaterbook, "iter_cached_repeaters", lambda states: iter(repeaters))
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Exclusive",
+        "Sea VHF,47.61,-122.33,25,miles,2m,Yes",
+        "Sea UHF,47.61,-122.33,25,miles,70cm,Yes",
+    ]
+    repeaterbook.zones_to_k7abd(prox, tmp_path, states=["Washington"])
+    assert read_zone(tmp_path / "Analog__Sea-VHF.csv") == ["VHF"]
+    assert read_zone(tmp_path / "Analog__Sea-UHF.csv") == ["UHF"]
+
+
+def read_zone(path):
+    import csv
+
+    with path.open(newline="") as f:
+        return [r[k7abd.CHANNEL_NAME].split()[0] for r in csv.DictReader(f)]
 
 
 def test_gps_roaming_points():
@@ -244,6 +275,51 @@ def test_export_without_coordinates_refused(tmp_path, no_rb_env):
     (tmp_path / "chirp.csv").write_text("Location,Name,Frequency\n1,X,146.52\n")
     with pytest.raises(repeaterbook.RepeaterbookError, match="Latitude, Longitude"):
         list(repeaterbook.iter_export_repeaters(tmp_path))
+
+
+@pytest.mark.parametrize("states", [["53"], ["WA"], ["washington"], [53]])
+def test_exports_states_any_form(tmp_path, no_rb_env, states):
+    write_export(
+        tmp_path / "a.csv",
+        export_row("XX1AAA", "444.000000", 47.6, -122.3),
+        export_row("XX1CCC", "147.000000", 45.5, -122.6, state="OR"),
+    )
+    calls = [r["Callsign"] for r in repeaterbook.iter_export_repeaters(tmp_path, states=states)]
+    assert calls == ["XX1AAA"]
+
+
+def test_exports_province_code_matches_state_column(tmp_path, no_rb_env):
+    write_export(tmp_path / "a.csv", export_row("VE7AAA", "146.940000", 49.2, -123.1, state="BC"))
+    calls = [r["Callsign"] for r in repeaterbook.iter_export_repeaters(tmp_path, states=["BC"])]
+    assert calls == ["VE7AAA"]
+
+
+def test_exports_keep_same_frequency_at_two_sites(tmp_path, no_rb_env):
+    write_export(
+        tmp_path / "all.csv",
+        export_row("XX1AAA", "145.390000", 47.58, -117.30),
+        export_row("XX1AAA", "145.390000", 46.13, -119.87),
+        export_row("XX1AAA", "145.39", 47.5801, -117.2999),
+    )
+    assert len(list(repeaterbook.iter_export_repeaters(tmp_path))) == 2
+
+
+def test_export_without_analog_column_warns(monkeypatch, tmp_path, no_rb_env, caplog):
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    (exports / "a.csv").write_text(
+        EXPORT_HEADER.replace('"FM (analog)"', '"Something Else"') + "\n"
+        + export_row("XX1SEA", "444.000000", 47.61, -122.33) + "\n"
+    )
+    monkeypatch.setenv(repeaterbook.REPEATERBOOK_EXPORTS_ENV, str(exports))
+    out = tmp_path / "out"
+    out.mkdir()
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Analog",
+        "Seattle,47.61,-122.33,10,miles,2m;70cm,Yes",
+    ]
+    repeaterbook.zones_to_k7abd(prox, out, states=["WA"])
+    assert "no FM (analog) column" in caplog.text
 
 
 def test_zones_from_exports(monkeypatch, tmp_path, no_rb_env, caplog):

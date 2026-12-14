@@ -820,12 +820,15 @@ def ScanList_to_dict(index, scanlist, expand_members):
 
 def _degrees_minutes(value):
     """
-    Split decimal degrees into (whole degrees, minutes) for the CPS GPS Roaming table.
+    Split decimal degrees into (whole degrees, minutes in 1/10000 minute) for
+    the CPS GPS Roaming table.
+
+    The whole coordinate is rounded before the degrees are split off, so a
+    value just under a whole degree (47.9999999) becomes 48 degrees 0 minutes,
+    never 47 degrees 60 minutes.
     """
-    value = abs(float(value))
-    degrees = int(value)
-    minutes = (value - degrees) * 60
-    return degrees, minutes
+    total = int(round(abs(float(value)) * 60 * 10000))
+    return divmod(total, 60 * 10000)
 
 
 def GPSRoaming_to_dict(zone_index, latitude, longitude, radius_m):
@@ -841,9 +844,8 @@ def GPSRoaming_to_dict(zone_index, latitude, longitude, radius_m):
     lat_deg, lat_min = _degrees_minutes(latitude)
     lon_deg, lon_min = _degrees_minutes(longitude)
 
-    def _split(minutes):
-        # work in 1/10000 minute to avoid float carry errors (36.5999 -> 36.60)
-        total = int(round(minutes * 10000))
+    def _split(total):
+        # total is in 1/10000 minute, so there are no float carry errors
         first, second = divmod(total, 100)
         return "{:05.2f}".format(first / 100), "{:05.2f}".format(float(second))
 
@@ -932,7 +934,7 @@ def Codeplug_to_anytone_csv(cp, output_dir, models=None, gps_roaming=None):
         mcp = cp.filter(ranges=model["frequency_range"])
         tg_fields = model["talkgroup"]
         with (radio_dir / model["talkgroup_filename"]).open("w", newline="") as f:
-            csvw = csv.DictWriter(f, tg_fields, extrasaction="ignore")
+            csvw = csv.DictWriter(f, tg_fields)
             csvw.writeheader()
             for ix, tg in enumerate(
                 uniquify_contacts(mcp.contacts, ignore_timeslot=True)
@@ -941,9 +943,7 @@ def Codeplug_to_anytone_csv(cp, output_dir, models=None, gps_roaming=None):
                 d.update(Talkgroup_to_dict(ix, tg))
                 csvw.writerow(d)
         with (radio_dir / model["channel_filename"]).open("w", newline="") as f:
-            csvw = csv.DictWriter(
-                f, tuple(model["channel"].keys()), extrasaction="ignore"
-            )
+            csvw = csv.DictWriter(f, tuple(model["channel"].keys()))
             csvw.writeheader()
             for ix, channel in enumerate(mcp.channels):
                 d = model["channel"].copy()
