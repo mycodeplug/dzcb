@@ -167,8 +167,10 @@ The fields after Band are optional and correspond directly to the field names
 and values in the [Repeaterbook API](https://www.repeaterbook.com/wiki/doku.php?id=api)
 (see examples).
 
-`--repeaterbook-state` is a space-separated list of US states or Canadian
-provinces that should be included in the proximity search. Including more
+`--repeaterbook-state` is a space-separated list of US states or territories
+(name, postal code or FIPS number) that should be included in the proximity
+search. Canadian provinces aren't served by the state_id API; with website
+exports, give the code used in the export's State column (e.g. `BC`). Including more
 states will increase the time required to generate the codeplug.
 
 RepeaterBook's export API only answers approved applications (since
@@ -192,7 +194,7 @@ folder of `*.csv` exports, with the recipe's `repeaterbook_exports`,
 folder skips proximity zones, like a missing token, so a git-ignored exports
 folder can sit beside your other inputs.
 
-Rows are merged across files by callsign and output frequency, so overlapping
+Rows are merged across files by callsign, output frequency and site, so overlapping
 searches are fine; rows outside `--repeaterbook-state` are dropped. Exports
 without Latitude/Longitude (CHIRP, TravelPlus, the Anytone CPS export) are
 refused, because proximity zones need coordinates. Custom CSV has no Use or
