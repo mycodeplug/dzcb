@@ -88,6 +88,15 @@ of the output directory.
 
 (links fetched 2021/01/24)
 
+* **AT-D578UV III Plus** CPS 1.21 (`578_1_21`)
+* **AT-D578UV III Plus** CPS 1.22 (`578_1_22`; exported from firmware 2.09)
+* **AT-D878UVII Plus** CPS 4.00 (`878_4_00`): 2 m and 70 cm only
+* **AT-D890UV** CPS 1.05 (`890_1_05`; `890_1_03` is an alias): 2 m and 70 cm only
+
+The newer formats' column names and defaults are copied from real CPS exports.
+They aren't in the default set; ask for them with
+`--anytone 578_1_22 878_4_00 890_1_05` or `CodeplugRecipe(output_anytone=[...])`.
+
 ## GB3GF OpenGD77 CSV
 
 For import into [GB3GF CSV tool](http://www.gb3gf.co.uk/downloads.html).
@@ -167,14 +176,52 @@ The fields after Band are optional and correspond directly to the field names
 and values in the [Repeaterbook API](https://www.repeaterbook.com/wiki/doku.php?id=api)
 (see examples).
 
-`--repeaterbook-state` is a space-separated list of US states or Canadian
-provinces that should be included in the proximity search. Including more
+`--repeaterbook-state` is a space-separated list of US states or territories
+(name, postal code or FIPS number) that should be included in the proximity
+search. Canadian provinces aren't served by the state_id API; with website
+exports, give the code used in the export's State column (e.g. `BC`). Including more
 states will increase the time required to generate the codeplug.
 
-Repeaterbook API data is downloaded and cached in a user and platform-specific
-cache directory. Data will be refreshed if it is older than 12 hours. When
-downloading from Repeaterbook, a delay of 30 seconds is introduced between
-requests to reduce load on the repeaterbook servers.
+RepeaterBook's export API only answers approved applications (since
+2026-03-31). Request access at
+<https://www.repeaterbook.com/api/token_request.php>, then set:
+
+* `DZCB_REPEATERBOOK_TOKEN`: your personal token, sent as `X-RB-App-Token`
+* `DZCB_REPEATERBOOK_UA`: the User-Agent RepeaterBook approved for your application
+
+Without them, proximity zones are skipped with a warning and the rest of the
+codeplug still builds. RepeaterBook data may not be redistributed without their
+written permission, so don't publish codeplugs that contain it.
+
+Without a token, dzcb can read RepeaterBook's website exports instead. Run a
+proximity search on repeaterbook.com while logged in, export the results with
+**Custom CSV** (offered to RepeaterBook subscribers), and include at least
+Callsign, Frequency, Input Frequency, PL Tone, TSQ Tone, City, Landmark, State,
+Latitude, Longitude and FM (analog). Then point dzcb at one export file, or a
+folder of `*.csv` exports, with the recipe's `repeaterbook_exports`,
+`--repeaterbook-exports`, or `DZCB_REPEATERBOOK_EXPORTS`. A missing or empty
+folder skips proximity zones, like a missing token, so a git-ignored exports
+folder can sit beside your other inputs.
+
+Rows are merged across files by callsign, output frequency and site, so overlapping
+searches are fine; rows outside `--repeaterbook-state` are dropped. Exports
+without Latitude/Longitude (CHIRP, TravelPlus, the Anytone CPS export) are
+refused, because proximity zones need coordinates. Custom CSV has no Use or
+Operational Status column, so those prox criteria are skipped with a warning.
+RepeaterBook allows exports for the member's own non-commercial use only. A
+token takes precedence when both are set.
+
+States are queried one at a time by FIPS `state_id`, with a 30 second delay
+between requests. Responses are cached in a user and platform-specific cache
+directory for 1 hour, in line with RepeaterBook's retention terms. HTTP 429
+responses are retried after `Retry-After`.
+
+The optional `Exclusive` column keeps zones from overlapping: each repeater
+goes only to the nearest `Exclusive=Yes` zone whose radius, bands and other
+criteria accept it. Zones without it still get every repeater in range.
+
+The optional `Analog` column matches either `Analog Capable` or `FM Analog`,
+whichever the API returns. An empty criteria cell matches anything.
 
 Please respect their servers and submit changes requests to repeaterbook
 directly.
@@ -191,6 +238,16 @@ Longview WA UHF 35mi,46.13819885,-122.93800354,35,miles,70cm,OPEN,On-Air
 ```
 
 (it's easy to search on repeaterbook and copy the info from the URL!)
+
+#### GPS roaming
+
+With the optional `Roam=Yes` column, the zone's center and radius become an
+Anytone GPS roaming point. With `CodeplugRecipe(anytone_gps_roaming=True)`, `GPSRoaming.CSV` is written
+for 578 1.21 and 1.22, 878 4.00 and 890 1.05, each pointing at its zone's
+position in the final zone order. The 578 1.22 and 890 hold 16 points and the
+878 holds 32; extra points are dropped with a warning. Keep roaming zones at
+the top of the order CSV so those positions stay stable. The minute-column
+encoding hasn't yet been checked against a point entered in CPS.
 
 ### Simplex, GMRS, etc
 

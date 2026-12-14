@@ -225,6 +225,8 @@ class CodeplugRecipe:
         proximity search. Minimize this set to reduce generation time.
     :param repeaterbook_name_format: optional. format string for converting repeaterbook API dict to
         name in the k7abd output file.
+    :param repeaterbook_exports: optional. Path to a RepeaterBook website "Custom CSV" export, or a
+        folder of them, used for proximity zones when no API token is set.
 
     Note: source_k7abd and source_repeaterbook_proximity also accept a sequence of string
     (CSV with newlines)
@@ -246,9 +248,13 @@ class CodeplugRecipe:
     :param output_anytone: if True, target the latest CPS version for each support radio.
         Otherwise a sequence of supported radio/CPS strings is expected:
 
-            * "578_1_11"
+            * "578_1_11", "578_1_21", "578_1_22"
             * "868_1_39"
-            * "878_1_21"
+            * "878_1_21", "878_4_00"
+            * "890_1_05" (alias "890_1_03")
+
+    :param anytone_gps_roaming: if True, write GPSRoaming.CSV from proximity zones
+        marked Roam=Yes (newer CPS formats).
 
     :param output_dmrconfig: if True, target all default dmrconfig templates.
         Otherwise a sequence of Path to dmrconfig template conf files is expected.
@@ -307,10 +313,15 @@ class CodeplugRecipe:
     )
     output_gb3gf = attr.ib(default=None)
 
+    anytone_gps_roaming = attr.ib(default=False, validator=required_bool, converter=bool)
+
     # additional options
     repeaterbook_states = attr.ib(default=dzcb.repeaterbook.REPEATERBOOK_DEFAULT_STATES)
     repeaterbook_name_format = attr.ib(
         default=dzcb.repeaterbook.REPEATERBOOK_DEFAULT_NAME_FORMAT
+    )
+    repeaterbook_exports = attr.ib(
+        default=None, validator=optional_str_or_Path, converter=maybe_path
     )
 
     # these are used during generation and cannot be initialized
@@ -320,6 +331,7 @@ class CodeplugRecipe:
     _ordering = attr.ib(default=None, init=False)
     _replacements = attr.ib(default=None, init=False)
     _scanlists = attr.ib(default=None, init=False)
+    _gps_roaming = attr.ib(factory=list, init=False)
     _codeplug = attr.ib(default=None, init=False)
     _codeplug_expanded = attr.ib(default=None, init=False)
 
@@ -439,12 +451,17 @@ class CodeplugRecipe:
                 default_path=None,
                 cache_dir=self.input_dir,
             )
-            dzcb.repeaterbook.zones_to_k7abd(
+            written = dzcb.repeaterbook.zones_to_k7abd(
                 input_csv=zone_csv.splitlines(),
                 output_dir=self.cache_dir,
                 states=self.repeaterbook_states,
                 name_format=self.repeaterbook_name_format,
+                exports=self.repeaterbook_exports,
             )
+            if written:
+                self._gps_roaming.extend(
+                    dzcb.repeaterbook.gps_roaming_points(zone_csv.splitlines())
+                )
 
     def pnwdigital(self):
         if not self.source_pnwdigital:
@@ -510,6 +527,7 @@ class CodeplugRecipe:
             cp=self._codeplug_expanded,
             output_dir=anytone_outdir,
             models=models,
+            gps_roaming=self._gps_roaming if self.anytone_gps_roaming else None,
         )
 
     @staticmethod
