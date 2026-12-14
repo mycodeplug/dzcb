@@ -88,6 +88,21 @@ of the output directory.
 
 (links fetched 2021/01/24)
 
+* **AT-D578UV III Plus** CPS 1.21 (`578_1_21`)
+* **AT-D578UV III Plus** CPS 1.22 (`578_1_22`; exported from firmware 2.09)
+* **AT-D878UVII Plus** CPS 4.00 (`878_4_00`): 2 m and 70 cm only
+* **AT-D890UV** CPS 1.05 (`890_1_05`; `890_1_03` is an alias): 2 m and 70 cm only
+
+The newer formats' column names and defaults are copied from real CPS exports.
+They aren't in the default set; ask for them with
+`--anytone 578_1_22 878_4_00 890_1_05` or `CodeplugRecipe(output_anytone=[...])`.
+
+With `CodeplugRecipe(anytone_talkgroup_metadata=True)`, the newer formats'
+talkgroup State, Country and Remarks columns are filled from Brandmeister's
+talkgroup list (cached for 7 days; skipped when offline). Because other networks
+reuse Brandmeister IDs for unrelated groups, they're only filled when the
+codeplug's talkgroup name matches Brandmeister's.
+
 ## GB3GF OpenGD77 CSV
 
 For import into [GB3GF CSV tool](http://www.gb3gf.co.uk/downloads.html).

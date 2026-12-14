@@ -12,6 +12,7 @@ import attr
 
 from dzcb import __version__
 import dzcb.anytone
+import dzcb.brandmeister
 import dzcb.data
 import dzcb.farnsworth
 import dzcb.gb3gf
@@ -246,9 +247,13 @@ class CodeplugRecipe:
     :param output_anytone: if True, target the latest CPS version for each support radio.
         Otherwise a sequence of supported radio/CPS strings is expected:
 
-            * "578_1_11"
+            * "578_1_11", "578_1_21", "578_1_22"
             * "868_1_39"
-            * "878_1_21"
+            * "878_1_21", "878_4_00"
+            * "890_1_05" (alias "890_1_03")
+
+    :param anytone_talkgroup_metadata: if True, fill the State, Country and Remarks
+        talkgroup columns (newer CPS formats) using the Brandmeister talkgroup list.
 
     :param output_dmrconfig: if True, target all default dmrconfig templates.
         Otherwise a sequence of Path to dmrconfig template conf files is expected.
@@ -306,6 +311,10 @@ class CodeplugRecipe:
         converter=bool_or_sequence_of_maybe_path,
     )
     output_gb3gf = attr.ib(default=None)
+
+    anytone_talkgroup_metadata = attr.ib(
+        default=False, validator=required_bool, converter=bool
+    )
 
     # additional options
     repeaterbook_states = attr.ib(default=dzcb.repeaterbook.REPEATERBOOK_DEFAULT_STATES)
@@ -510,6 +519,11 @@ class CodeplugRecipe:
             cp=self._codeplug_expanded,
             output_dir=anytone_outdir,
             models=models,
+            talkgroup_metadata=(
+                dzcb.brandmeister.TalkgroupMetadata()
+                if self.anytone_talkgroup_metadata
+                else None
+            ),
         )
 
     @staticmethod
