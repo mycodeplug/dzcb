@@ -10,28 +10,30 @@ on:
   release:
     types: [published]
 
+permissions:
+  contents: read
+
 env:
   OUTPUT: /tmp/default-codeplug
 jobs:
   build:
-    runs-on: ubuntu-20.04
+    runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v2
-    - name: Get current time
-      uses: 1466587594/get-current-time@v2
-      id: current-time
+    - uses: actions/checkout@v7
       with:
-        format: YYYYMMDD
-        utcOffset: "-08:00"
+        fetch-depth: 0  # setuptools-scm needs the tags
+    - name: Get current time
+      id: current-time
+      run: echo "date=$(TZ=Etc/GMT+8 date +%Y%m%d)" >> "$GITHUB_OUTPUT"
     - name: Cache .cache
-      uses: actions/cache@v2
+      uses: actions/cache@v6
       with:
         path: ~/.cache
-        key: dzcb-cache-${{ steps.current-time.outputs.formattedTime }}
+        key: dzcb-cache-${{ steps.current-time.outputs.date }}
     - name: Set up Python
-      uses: actions/setup-python@v2
+      uses: actions/setup-python@v7
       with:
-        python-version: 3.8
+        python-version: "3.12"
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
@@ -39,37 +41,29 @@ jobs:
     - name: Build Codeplugs
       run: tox -e default
     - name: Archive Codeplugs
-      uses: actions/upload-artifact@v2
+      uses: actions/upload-artifact@v7
       with:
         name: default-codeplug
         path: ${{ env.OUTPUT }}
   upload:
     if: ${{ github.event_name == 'release' }}
     needs: build
-    runs-on: ubuntu-20.04
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
     env:
       ASSET_PATH: /tmp/default-codeplug.zip
     steps:
     - name: Download Codeplugs
-      uses: actions/download-artifact@v2
+      uses: actions/download-artifact@v8
       with:
         name: default-codeplug
         path: ${{ env.OUTPUT }}
     - name: Create release ZIP
       run: |
         cd "${{ env.OUTPUT }}" && zip -r "${{ env.ASSET_PATH }}" .
-    - name: Get release
-      id: get_release
-      uses: bruceadams/get-release@v1.2.2
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     - name: Upload artifact to release
-      id: upload-release-asset 
-      uses: actions/upload-release-asset@v1
       env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        upload_url: ${{ steps.get_release.outputs.upload_url }}
-        asset_path: ${{ env.ASSET_PATH }}
-        asset_name: default-codeplug.zip
-        asset_content_type: application/zip
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_TAG: ${{ github.event.release.tag_name }}
+      run: gh release upload "$RELEASE_TAG" "$ASSET_PATH" --repo "$GITHUB_REPOSITORY"
