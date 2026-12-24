@@ -227,6 +227,8 @@ class CodeplugRecipe:
         name in the k7abd output file.
     :param repeaterbook_exports: optional. Path to a RepeaterBook website "Custom CSV" export, or a
         folder of them, used for proximity zones when no API token is set.
+    :param merge_zones: optional. Combine same-named zones from different K7ABD files into one
+        zone (analog channels first, then digital), instead of numbering the later ones.
 
     Note: source_k7abd and source_repeaterbook_proximity also accept a sequence of string
     (CSV with newlines)
@@ -308,6 +310,8 @@ class CodeplugRecipe:
         converter=bool_or_sequence_of_maybe_path,
     )
     output_gb3gf = attr.ib(default=None)
+
+    merge_zones = attr.ib(default=False, validator=required_bool, converter=bool)
 
     # additional options
     repeaterbook_states = attr.ib(default=dzcb.repeaterbook.REPEATERBOOK_DEFAULT_STATES)
@@ -485,7 +489,7 @@ class CodeplugRecipe:
 
     def build_codeplug(self):
         self._codeplug = (
-            dzcb.k7abd.Codeplug_from_k7abd(self.cache_dir)
+            dzcb.k7abd.Codeplug_from_k7abd(self.cache_dir, merge_zones=self.merge_zones)
             .filter(replacements=self._replacements, **self._ordering)
             .replace_scanlists(self._scanlists)
         )

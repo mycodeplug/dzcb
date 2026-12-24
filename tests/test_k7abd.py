@@ -240,3 +240,28 @@ def test_digital_channels_tx_permit():
 
     assert cp.channels[3].name == "DifferentColor"
     assert cp.channels[3].admit_criteria == AdmitCriteria.DIFFERENT_COLOR
+
+
+def _mixed_zone_dir(tmp_path):
+    (tmp_path / "Analog__Hwy.csv").write_text(
+        "Zone,Channel Name,Bandwidth,Power,RX Freq,TX Freq,CTCSS Decode,CTCSS Encode\n"
+        "Hwy,FM One,25K,High,146.9400,146.3400,Off,103.5\n"
+    )
+    (tmp_path / "Talkgroups__Hwy.csv").write_text("Hwy TG,3100\n")
+    (tmp_path / "Digital-Others__Hwy.csv").write_text(
+        "Zone,Channel Name,Power,RX Freq,TX Freq,Color Code,Talk Group,TimeSlot,Call Type,TX Permit\n"
+        "Hwy,DMR One,High,444.1000,449.1000,1,Hwy TG,1,Group Call,Same Color Code\n"
+    )
+    return tmp_path
+
+
+def test_same_name_zones_numbered_by_default(tmp_path):
+    cp = k7abd.Codeplug_from_k7abd(_mixed_zone_dir(tmp_path))
+    assert sorted(z.name for z in cp.zones) == ["Hwy", "Hwy 0"]
+
+
+def test_merge_zones_combines_analog_then_digital(tmp_path):
+    cp = k7abd.Codeplug_from_k7abd(_mixed_zone_dir(tmp_path), merge_zones=True)
+    (zone,) = cp.zones
+    assert zone.name == "Hwy"
+    assert [ch.name for ch in zone.unique_channels] == ["FM One", "DMR One"]

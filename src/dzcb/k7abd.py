@@ -309,20 +309,29 @@ def _log_zones_channels(in_zones, log_filename=None, level=logging.DEBUG):
     )
 
 
-def update_zones_channels(zones_dict, in_zones, log_filename=None):
+def update_zones_channels(zones_dict, in_zones, log_filename=None, merge=False):
     """
     Update `zones_dict` with the contents of `in_zones`
 
     :param log_filename: used for logging only
+    :param merge: append channels to an existing zone of the same name
+        instead of adding a renamed copy (e.g. an analog and a digital file
+        contributing to one mixed zone)
     """
     _log_zones_channels(in_zones, log_filename)
     for zname, zchannels in in_zones.items():
+        if merge and zname in zones_dict:
+            zones_dict[zname] = tuple(zones_dict[zname]) + tuple(zchannels)
+            continue
         zones_dict[unique_name(zname, zones_dict)] = zchannels
 
 
-def Codeplug_from_k7abd(input_dir):
+def Codeplug_from_k7abd(input_dir, merge_zones=False):
     """
     :param input_dir: directory on the filesystem containing K7ABD ACB files
+    :param merge_zones: combine zones of the same name from different files into
+        one zone, in load order (Analog, Digital-Others, Digital-Repeaters files,
+        each sorted by name); otherwise later ones get a numbered name
     :return: Codeplug
     """
     d = Path(input_dir)
@@ -336,7 +345,10 @@ def Codeplug_from_k7abd(input_dir):
         )
     for p in sorted(d.glob("Analog__*.csv")):
         update_zones_channels(
-            zones, Analog_from_csv(p.read_text().splitlines()), log_filename=p
+            zones,
+            Analog_from_csv(p.read_text().splitlines()),
+            log_filename=p,
+            merge=merge_zones,
         )
         total_files += 1
     for p in sorted(d.glob("Talkgroups__*.csv")):
@@ -352,6 +364,7 @@ def Codeplug_from_k7abd(input_dir):
                 p.read_text().splitlines(), all_talkgroups_by_name
             ),
             log_filename=p,
+            merge=merge_zones,
         )
         total_files += 1
     for p in sorted(d.glob("Digital-Repeaters__*.csv")):
@@ -370,6 +383,7 @@ def Codeplug_from_k7abd(input_dir):
                 )
             },
             log_filename=p,
+            merge=merge_zones,
         )
         total_files += 1
     _log_zones_channels(

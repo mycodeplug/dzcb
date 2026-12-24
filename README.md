@@ -295,6 +295,15 @@ for the repeater, so all valid fields are usable in the format string.
 
 The default name format is: `"{Callsign} {Nearest City} {Landmark}"`
 
+## Mixed analog and digital zones (`merge_zones`)
+
+By default, zones with the same name in different K7ABD files stay separate,
+and the later ones are numbered. With the recipe's `merge_zones=True` they
+become one zone: analog channels first (Analog files), then digital
+(Digital-Others, then Digital-Repeaters), each file in name order. Anytone
+zones can hold both kinds, so a route zone can carry its FM repeaters and a
+wide-area DMR talkgroup's sites together.
+
 # Bonus: Trim the Contact List
 
 Download the usersDB.bin with Farnsworth editcp.
