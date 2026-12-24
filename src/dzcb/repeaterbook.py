@@ -58,9 +58,52 @@ CSV_BAND = "Band(2m;1.25m;70cm)"
 # "Analog" matches whichever analog-capable field the API returns
 CSV_ANALOG = "Analog"
 ANALOG_FIELDS = ("Analog Capable", "FM Analog")
-# Optional proximity CSV column that is not a repeater criterion
+# Optional proximity CSV columns that are not repeater criteria
 CSV_EXCLUSIVE = "Exclusive"
-NON_CRITERIA = (CSV_LAT, CSV_LONG, CSV_DISTANCE, CSV_UNIT, CSV_BAND, CSV_EXCLUSIVE)
+# Optional: put this many repeaters first in the zone, ahead of the distance
+# order: pinned leads (see load_leads) first, then the highest-scoring ones
+# (see lead_score)
+CSV_LEAD = "Lead"
+# Optional: bands a scored lead may be on (e.g. "2m;70cm"); empty for any
+CSV_LEAD_BANDS = "Lead Bands"
+NON_CRITERIA = (
+    CSV_LAT, CSV_LONG, CSV_DISTANCE, CSV_UNIT, CSV_BAND, CSV_EXCLUSIVE, CSV_LEAD,
+    CSV_LEAD_BANDS,
+)
+
+# Signals that someone is likely to hear a call, e.g. in the middle of the
+# night: wide coverage and links to other systems (more listeners) count
+# most; emergency-service use and recorded emergency power a little.
+# Each repeater's score is the sum of its weights.
+SCORE_FLAGS = (
+    ("Wide Area", 3),
+    ("ARES", 1),
+    ("RACES", 1),
+    ("SKYWARN", 1),
+    ("CANWARN", 1),
+    ("Emergency Power", 1),
+)
+SCORE_LINK_FIELDS = ("AllStar Node", "EchoLink Node", "IRLP Node", "WIRES Node", "WIRES-X Node")
+SCORE_LINKED = 3
+# lead_score subtracts 1 point per this many miles from the zone center
+SCORE_MILES_PER_POINT = 10
+
+# Pinned leads CSV: Zone Name, Callsign, Frequency, and optionally the channel
+# details used when the repeater isn't in any RepeaterBook data
+LEADS_ZONE = "Zone Name"
+LEADS_FIELDS = {
+    "Callsign": "Callsign",
+    "Frequency": "Frequency (MHz)",
+    "Input Frequency": "Input Frequency (MHz)",
+    "PL Tone": "PL Tone",
+    "TSQ Tone": "TSQ Tone",
+    "City": "City",
+    "Landmark": "Landmark",
+}
+
+# Route zones CSV: one zone per RepeaterBook highway/route export, kept in
+# the export's (direction of travel) order
+CSV_ROUTE_EXPORT = "Export"
 
 # US states and territories, by FIPS code (RepeaterBook's state_id). Canadian
 # provinces are served by a different endpoint and aren't supported by the API
@@ -491,6 +534,8 @@ def assign_exclusive_zones(candidates):
 def filter_repeaters(repeaters, zone):
     zone = zone.copy()
     zone.pop(CSV_EXCLUSIVE, None)
+    zone.pop(CSV_LEAD, None)
+    zone.pop(CSV_LEAD_BANDS, None)
     radius = zone.pop(CSV_DISTANCE)
     dunit = zone.pop(CSV_UNIT)
     if radius:
@@ -550,6 +595,132 @@ def filter_repeaters(repeaters, zone):
     return [r for _, r in sorted(matching, key=lambda x: x[0])]
 
 
+def repeater_score(repeater):
+    """Score how likely a call on this repeater is to be heard (see SCORE_FLAGS)."""
+    score = sum(weight for field, weight in SCORE_FLAGS if is_truthy(repeater.get(field, "")))
+    if any(
+        str(repeater.get(field, "")).strip() not in ("", "0", "No", "no")
+        for field in SCORE_LINK_FIELDS
+    ):
+        score += SCORE_LINKED
+    return score
+
+
+def repeater_miles(repeater, center):
+    """Miles from center to the repeater, or None without coordinates."""
+    try:
+        coords = (float(repeater["Lat"]), float(repeater["Long"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+    return geopy.distance.distance(center, coords).miles
+
+
+def lead_score(repeater, center=None):
+    """repeater_score, less 1 point per SCORE_MILES_PER_POINT miles from center."""
+    score = repeater_score(repeater)
+    if center is not None:
+        miles = repeater_miles(repeater, center)
+        if miles is not None:
+            score -= miles / SCORE_MILES_PER_POINT
+    return score
+
+
+def same_repeater(repeater, callsign, frequency):
+    try:
+        return (
+            str(repeater.get("Callsign", "")).strip().upper() == str(callsign).strip().upper()
+            and abs(float(repeater["Frequency"]) - float(frequency)) < 0.0005
+        )
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _site(repeater):
+    """Callsign and site, so a lead list doesn't repeat one machine's bands."""
+    try:
+        where = (round(float(repeater["Lat"]), 2), round(float(repeater["Long"]), 2))
+    except (KeyError, TypeError, ValueError):
+        where = repeater.get("Landmark") or repeater.get("Nearest City")
+    return (str(repeater.get("Callsign", "")).upper(), where)
+
+
+def load_leads(leads_csv):
+    """
+    Read pinned leads: dict of zone name -> list of pins (dicts), in file order.
+    """
+    leads = {}
+    if not leads_csv:
+        return leads
+    for row in csv.DictReader(leads_csv):
+        zone = (row.get(LEADS_ZONE) or "").strip()
+        if not zone or not (row.get("Callsign") or "").strip():
+            continue
+        leads.setdefault(zone, []).append(
+            {k: (v or "").strip() for k, v in row.items() if k}
+        )
+    return leads
+
+
+def resolve_pin(pin, zone_repeaters, pool):
+    """
+    Find a pinned repeater in the zone, else in the wider pool, else build it
+    from the pin's own details. Return None (with a warning) if it can't be.
+    """
+    for candidates in (zone_repeaters, pool):
+        for r in candidates:
+            if same_repeater(r, pin["Callsign"], pin.get("Frequency", "")):
+                return r
+    if pin.get("Frequency") and pin.get("Input Frequency"):
+        row = {LEADS_FIELDS[k]: v for k, v in pin.items() if k in LEADS_FIELDS}
+        repeater = export_row_to_repeater(row)
+        repeater.pop(EXPORT_MARKER, None)
+        return repeater
+    logger.warning(
+        "Pinned lead %s %s not found in RepeaterBook data; add Input Frequency "
+        "(and tones) to the leads CSV to define it",
+        pin.get("Callsign"),
+        pin.get("Frequency"),
+    )
+    return None
+
+
+def lead_order(repeaters, lead, center=None, bands=None, pins=(), pool=()):
+    """
+    Put the zone's leads first, then the rest in their existing order.
+
+    Pinned repeaters come first, in the order given, even if they weren't in
+    the zone (they're taken from pool, or built from the pin). Then, up to
+    lead in total, the highest lead_score repeaters with a positive score,
+    on one of bands if given, at most one per callsign and site. Repeaters
+    keep their existing (distance or route) order after the leaders.
+    """
+    leaders = []
+    for pin in pins:
+        r = resolve_pin(pin, repeaters, pool)
+        if r is not None and all(r is not l for l in leaders):
+            leaders.append(r)
+    sites = {_site(r) for r in leaders}
+    candidates = [
+        r for r in repeaters
+        if all(r is not l for l in leaders)
+        and repeater_score(r) > 0
+        and (not bands or AmateurBands.get_normalized(r["Frequency"]) in bands)
+    ]
+    candidates.sort(key=lambda r: lead_score(r, center), reverse=True)
+    for r in candidates:
+        if len(leaders) >= lead:
+            break
+        if _site(r) in sites:
+            continue
+        leaders.append(r)
+        sites.add(_site(r))
+    return leaders + [r for r in repeaters if all(r is not l for l in leaders)]
+
+
+def _bands(value):
+    return [AmateurBands.get_normalized(b) for b in (value or "").strip().split(";") if b]
+
+
 def normalize_tone(tone):
     return tone if tone.upper() not in ("", "CSQ") else k7abd.OFF
 
@@ -570,7 +741,9 @@ def repeater_to_k7abd_row(repeater, zone_name, name_format=None):
     }
 
 
-def zones_to_k7abd(input_csv, output_dir, states=None, name_format=None, exports=None):
+def zones_to_k7abd(
+    input_csv, output_dir, states=None, name_format=None, exports=None, leads=None
+):
     """
     Write one K7ABD analog file per proximity zone.
 
@@ -580,8 +753,11 @@ def zones_to_k7abd(input_csv, output_dir, states=None, name_format=None, exports
     Repeaters come from the API when DZCB_REPEATERBOOK_TOKEN is set, otherwise
     from website export CSV files in exports (or DZCB_REPEATERBOOK_EXPORTS).
 
+    leads is a dict of zone name -> pins, from load_leads.
+
     :return: number of zones written; 0 when no RepeaterBook source is configured
     """
+    leads = leads or {}
     try:
         repeaters = list(iter_repeaters(states=states, exports=exports))
     except RepeaterbookAuthMissing as exc:
@@ -613,7 +789,15 @@ def zones_to_k7abd(input_csv, output_dir, states=None, name_format=None, exports
                 fieldnames=k7abd.ANALOG_CSV_FIELDS,
             )
             csvw.writeheader()
-            for repeater in zone_repeaters:
+            ordered = lead_order(
+                zone_repeaters,
+                lead=int(zone.get(CSV_LEAD) or 0),
+                center=zone_center(zone) if zone.get(CSV_LAT) else None,
+                bands=_bands(zone.get(CSV_LEAD_BANDS)),
+                pins=leads.get(name, ()),
+                pool=repeaters,
+            )
+            for repeater in ordered:
                 csvw.writerow(
                     repeater_to_k7abd_row(
                         repeater, zone_name=name, name_format=name_format
@@ -627,6 +811,75 @@ def zones_to_k7abd(input_csv, output_dir, states=None, name_format=None, exports
             out_file,
         )
     return len(zones)
+
+
+def route_zones_to_k7abd(
+    input_csv, output_dir, exports_dir, states=None, name_format=None, leads=None, pool=None
+):
+    """
+    Write one K7ABD analog file per route zone, from RepeaterBook website exports.
+
+    input_csv has the columns Zone Name, Export (a file in exports_dir), the
+    band column and optional criteria (e.g. Analog) and Lead, like a
+    proximity CSV without coordinates. Several rows may share a Zone Name
+    (e.g. one highway export per state); their exports are joined in row
+    order, without duplicates. Channels keep the exports' order, which for a
+    highway or route export is the direction of travel. Missing export files
+    are skipped, and a zone with none is not written.
+
+    Pinned leads (leads, from load_leads) go first; a pin that isn't in the
+    route's exports is looked up in pool, then the other route exports.
+
+    :return: number of zones written
+    """
+    leads = leads or {}
+    exports_dir = Path(exports_dir).expanduser()
+    zones = {}
+    for name, slug, zone in proximity_zones(input_csv):
+        export = exports_dir / zone.pop(CSV_ROUTE_EXPORT, "")
+        entry = zones.setdefault(name, {"slug": slug, "zone": zone, "exports": []})
+        if export.is_file():
+            entry["exports"].append(export)
+        else:
+            logger.info("Route zone %r: no export %s", name, export)
+    route_repeaters = {
+        name: [r for export in entry["exports"] for r in iter_export_repeaters(export, states=states)]
+        for name, entry in zones.items()
+    }
+    pool = list(pool or ()) + [r for rs in route_repeaters.values() for r in rs]
+    written = 0
+    for name, entry in zones.items():
+        if not entry["exports"]:
+            logger.info("Skipping route zone %r: no exports", name)
+            continue
+        seen = set()
+        repeaters = []
+        for r in route_repeaters[name]:
+            key = (r["Callsign"].upper(), round(float(r["Frequency"]), 4))
+            if key not in seen:
+                seen.add(key)
+                repeaters.append(r)
+        zone = dict(entry["zone"], **{CSV_DISTANCE: "", CSV_UNIT: "miles"})
+        zone.setdefault(CSV_BAND, "")
+        # filter_repeaters keeps input order for zones without a distance
+        matching = lead_order(
+            filter_repeaters(repeaters, zone),
+            lead=int(zone.get(CSV_LEAD) or 0),
+            bands=_bands(zone.get(CSV_LEAD_BANDS)),
+            pins=leads.get(name, ()),
+            pool=pool,
+        )
+        out_file = Path(output_dir) / "Analog__{}.csv".format(entry["slug"])
+        with open(out_file, "w", newline="") as out:
+            csvw = csv.DictWriter(out, fieldnames=k7abd.ANALOG_CSV_FIELDS)
+            csvw.writeheader()
+            for repeater in matching:
+                csvw.writerow(
+                    repeater_to_k7abd_row(repeater, zone_name=name, name_format=name_format)
+                )
+        logger.debug("Generate route zone '%s' (%s channels)", name, len(matching))
+        written += 1
+    return written
 
 
 if __name__ == "__main__":

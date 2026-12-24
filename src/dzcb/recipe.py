@@ -226,6 +226,12 @@ class CodeplugRecipe:
         proximity search. Minimize this set to reduce generation time.
     :param repeaterbook_name_format: optional. format string for converting repeaterbook API dict to
         name in the k7abd output file.
+    :param source_repeaterbook_routes: optional. Path to a route zones CSV (Zone Name, Export,
+        band and criteria columns); each Export file in repeaterbook_exports becomes one zone in
+        the export's order (e.g. a highway export, in direction of travel).
+    :param repeaterbook_leads: optional. Path to a pinned leads CSV (Zone Name, Callsign,
+        Frequency, optional Input Frequency, PL Tone, TSQ Tone, City, Landmark): those repeaters
+        go first in the named proximity or route zones, even if they weren't in the zone.
     :param repeaterbook_exports: optional. Path to a RepeaterBook website "Custom CSV" export, or a
         folder of them, used for proximity zones when no API token is set.
     :param merge_zones: optional. Combine same-named zones from different K7ABD files into one
@@ -283,6 +289,9 @@ class CodeplugRecipe:
         validator=sequence_of_Path,
         converter=Path_or_sequence_of_maybe_path,
     )
+    source_repeaterbook_routes = attr.ib(
+        default=None, validator=optional_str_or_Path, converter=maybe_path
+    )
 
     # manipulation
     scanlists_json = attr.ib(
@@ -328,6 +337,9 @@ class CodeplugRecipe:
         default=dzcb.repeaterbook.REPEATERBOOK_DEFAULT_NAME_FORMAT
     )
     repeaterbook_exports = attr.ib(
+        default=None, validator=optional_str_or_Path, converter=maybe_path
+    )
+    repeaterbook_leads = attr.ib(
         default=None, validator=optional_str_or_Path, converter=maybe_path
     )
 
@@ -447,6 +459,17 @@ class CodeplugRecipe:
             cache_dir=self.input_dir,
         )
 
+    def _repeaterbook_leads(self):
+        if not self.repeaterbook_leads:
+            return {}
+        leads_csv = cache_user_or_default_text(
+            "repeaterbook leads csv",
+            self.repeaterbook_leads,
+            default_path=None,
+            cache_dir=self.input_dir,
+        )
+        return dzcb.repeaterbook.load_leads(leads_csv.splitlines())
+
     def repeaterbook_proximity(self):
         if not self.source_repeaterbook_proximity:
             return
@@ -463,7 +486,39 @@ class CodeplugRecipe:
                 states=self.repeaterbook_states,
                 name_format=self.repeaterbook_name_format,
                 exports=self.repeaterbook_exports,
+                leads=self._repeaterbook_leads(),
             )
+
+    def repeaterbook_routes(self):
+        if not self.source_repeaterbook_routes or not self.repeaterbook_exports:
+            return
+        routes_csv = cache_user_or_default_text(
+            "repeaterbook routes csv",
+            self.source_repeaterbook_routes,
+            default_path=None,
+            cache_dir=self.input_dir,
+        )
+        leads = self._repeaterbook_leads()
+        pool = []
+        if leads:
+            # pins may name repeaters from the proximity data
+            try:
+                pool = list(
+                    dzcb.repeaterbook.iter_repeaters(
+                        states=self.repeaterbook_states, exports=self.repeaterbook_exports
+                    )
+                )
+            except dzcb.repeaterbook.RepeaterbookAuthMissing:
+                pass
+        dzcb.repeaterbook.route_zones_to_k7abd(
+            input_csv=routes_csv.splitlines(),
+            output_dir=self.cache_dir,
+            exports_dir=self.repeaterbook_exports,
+            states=self.repeaterbook_states,
+            name_format=self.repeaterbook_name_format,
+            leads=leads,
+            pool=pool,
+        )
 
     def pnwdigital(self):
         if not self.source_pnwdigital:
@@ -491,6 +546,7 @@ class CodeplugRecipe:
 
     def source(self):
         self.repeaterbook_proximity()
+        self.repeaterbook_routes()
         self.pnwdigital()
         self.seattledmr()
         self.default_k7abd()
