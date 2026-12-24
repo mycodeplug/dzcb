@@ -97,6 +97,12 @@ The newer formats' column names and defaults are copied from real CPS exports.
 They aren't in the default set; ask for them with
 `--anytone 578_1_22 878_4_00 890_1_05` or `CodeplugRecipe(output_anytone=[...])`.
 
+With `CodeplugRecipe(anytone_talkgroup_metadata=True)`, the newer formats'
+talkgroup State, Country and Remarks columns are filled from Brandmeister's
+talkgroup list (cached for 7 days; skipped when offline). Because other networks
+reuse Brandmeister IDs for unrelated groups, they're only filled when the
+codeplug's talkgroup name matches Brandmeister's.
+
 ## GB3GF OpenGD77 CSV
 
 For import into [GB3GF CSV tool](http://www.gb3gf.co.uk/downloads.html).
