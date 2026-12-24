@@ -222,6 +222,10 @@ between requests. Responses are cached in a user and platform-specific cache
 directory for 1 hour, in line with RepeaterBook's retention terms. HTTP 429
 responses are retried after `Retry-After`.
 
+The optional `Exclusive` column keeps zones from overlapping: each repeater
+goes only to the nearest `Exclusive=Yes` zone whose radius, bands and other
+criteria accept it. Zones without it still get every repeater in range.
+
 The optional `Analog` column matches either `Analog Capable` or `FM Analog`,
 whichever the API returns. An empty criteria cell matches anything.
 

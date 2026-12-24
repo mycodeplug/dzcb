@@ -130,6 +130,48 @@ def test_analog_criteria_matches_either_field(field):
     assert repeaterbook.matches_criteria(rpt("D", 47.6, -122.3, analog="No"), {"Analog": ""})
 
 
+def test_exclusive_zones_do_not_overlap(monkeypatch, tmp_path):
+    repeaters = [
+        rpt("SEA", 47.61, -122.33),  # Seattle
+        rpt("BEL", 47.61, -122.20),  # Bellevue, ~6 mi from Seattle
+        rpt("TAC", 47.25, -122.44),  # Tacoma
+        rpt("FED", 47.32, -122.31),  # Federal Way, between the two centers, nearer Tacoma
+        rpt("DMR", 47.60, -122.32, analog="No"),
+        rpt("NEW", 47.60, -122.31, field="Analog Capable"),
+    ]
+    monkeypatch.setattr(repeaterbook, "iter_cached_repeaters", lambda states: iter(repeaters))
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Analog,Exclusive",
+        "Seattle,47.61,-122.33,40,miles,2m,Yes,Yes",
+        "Tacoma,47.25,-122.44,40,miles,2m,Yes,Yes",
+        "Overlap,47.61,-122.33,40,miles,2m,,",
+    ]
+    assert repeaterbook.zones_to_k7abd(prox, tmp_path, states=["Washington"]) == 3
+    seattle = read_zone(tmp_path / "Analog__Seattle.csv")
+    tacoma = read_zone(tmp_path / "Analog__Tacoma.csv")
+    overlap = read_zone(tmp_path / "Analog__Overlap.csv")
+    assert set(seattle) == {"SEA", "BEL", "NEW"}
+    assert set(tacoma) == {"TAC", "FED"}
+    # non-exclusive zones still include everything in range, any mode
+    assert set(overlap) == {"SEA", "BEL", "TAC", "FED", "DMR", "NEW"}
+
+
+def test_exclusive_zones_only_compete_when_criteria_match(monkeypatch, tmp_path):
+    repeaters = [
+        rpt("VHF", 47.61, -122.33, freq="146.960"),
+        rpt("UHF", 47.61, -122.33, freq="444.550"),
+    ]
+    monkeypatch.setattr(repeaterbook, "iter_cached_repeaters", lambda states: iter(repeaters))
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Exclusive",
+        "Sea VHF,47.61,-122.33,25,miles,2m,Yes",
+        "Sea UHF,47.61,-122.33,25,miles,70cm,Yes",
+    ]
+    repeaterbook.zones_to_k7abd(prox, tmp_path, states=["Washington"])
+    assert read_zone(tmp_path / "Analog__Sea-VHF.csv") == ["VHF"]
+    assert read_zone(tmp_path / "Analog__Sea-UHF.csv") == ["UHF"]
+
+
 def read_zone(path):
     import csv
 
