@@ -215,6 +215,8 @@ could be test data or repeaters that are not yet active.
 
 The data is cached by [`dzcb.pnwdigital`](./src/dzcb/pnwdigital.py)
 
+If the site can't be reached, `dzcb` uses a [copy from 2026-11-07](./codeplug/mirror) instead.
+
 ### [SeattleDMR](https://seattledmr.org/)
 
 **Before using these repeaters, please read the website**

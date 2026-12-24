@@ -14,18 +14,33 @@ logger = logging.getLogger(__name__)
 
 PNWDIGITAL_REPEATERS = [
     "https://pnwdigital.net/wp-content/files/acb/PNW_Digital_Repeaters.zip",
-    "https://github.com/mycodeplug/dzcb/raw/b0083a5654f173a36671f90e8734982a01d16fad/codeplug/mirror/PNW_Digital_Repeaters_2022-01-30.zip"
+    "https://github.com/mycodeplug/dzcb/raw/173f84859e4702126d42de0ad86969e5e8b9e8f1/codeplug/mirror/PNW_Digital_Repeaters_2026-11-07.zip"
 ]
+REQUEST_TIMEOUT = 30  # seconds
 REPEATER_FILENAME = "Digital-Repeaters__PNWDigital.csv"
 TALKGROUPS_FILENAME = "Talkgroups__PNWDigital.csv"
 
 
-def cache_repeaters(output_dir):
+def fetch_repeaters():
+    """
+    Download the repeaters zip, from the first of PNWDIGITAL_REPEATERS that works.
+
+    :return: tuple of (url, response)
+    """
+    error = None
     for dr_url in PNWDIGITAL_REPEATERS:
-        resp = requests.get(dr_url)
-        if resp.status_code < 300:
-            break
-    resp.raise_for_status()
+        try:
+            resp = requests.get(dr_url, timeout=REQUEST_TIMEOUT)
+            resp.raise_for_status()
+            return dr_url, resp
+        except requests.RequestException as e:
+            logger.warning("Cannot retrieve PNWDigital repeaters from %s: %s", dr_url, e)
+            error = e
+    raise error
+
+
+def cache_repeaters(output_dir):
+    dr_url, resp = fetch_repeaters()
     logger.info(
         "Retrieved PNWDigital repeaters from %s (%s)",
         dr_url,
