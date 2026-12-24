@@ -20,4 +20,4 @@ python -m dzcb \
     --farnsworth-template-json \
     --gb3gf \
     --radiofoundry \
--- $OUTPUT/$(dirname "$DIR")
+-- "$OUTPUT/$(basename "$DIR")"

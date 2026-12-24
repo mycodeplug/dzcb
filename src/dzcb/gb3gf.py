@@ -31,6 +31,7 @@ TALKGROUP_LIST_OVERFLOW = [
 # TG_List Overflow (These are removed if there are > 77 TG Lists)
 TG_LIST_OVERFLOW = ["MMP TGS"]
 TG_LIST_MAX = 76
+TG_LIST_CONTACTS_MAX = 32
 NAME_MAX = 16
 
 value_replacements = {
@@ -89,7 +90,7 @@ def Codeplug_to_gb3gf_opengd77_csv(cp, output_dir):
                     "TX Tone": "None",
                     "Colour Code": channel.color_code,
                     "Contact": "N/A",
-                    "TG List": channel.grouplist_name(cp) if channel.grouplist else "None",
+                    "TG List": channel.grouplist_name(cp) or "None",
                 }
                 if channel.talkgroup:
                     d["Contact"] = channel.talkgroup.name_with_timeslot
@@ -123,13 +124,22 @@ def Codeplug_to_gb3gf_opengd77_csv(cp, output_dir):
                 continue
             tg_list = {"TG List Name": gl.name}
             contacts_by_name = {tg.name: tg for tg in gl.contacts}
-            remove_tgs = list(reversed(TALKGROUP_LIST_OVERFLOW))
             # remove some talkgroups to get under the limit
-            while len(contacts_by_name) > 32:
-                try:
-                    del contacts_by_name[remove_tgs.pop()]
-                except KeyError:
-                    pass
+            for remove_tg in TALKGROUP_LIST_OVERFLOW:
+                if len(contacts_by_name) <= TG_LIST_CONTACTS_MAX:
+                    break
+                contacts_by_name.pop(remove_tg, None)
+            if len(contacts_by_name) > TG_LIST_CONTACTS_MAX:
+                # none of the usual candidates are left, so cut from the end
+                dropped = list(contacts_by_name)[TG_LIST_CONTACTS_MAX:]
+                logger.warning(
+                    "TG list %r has more than %s talkgroups, leaving out: %s",
+                    gl.name,
+                    TG_LIST_CONTACTS_MAX,
+                    ", ".join(dropped),
+                )
+                for name in dropped:
+                    del contacts_by_name[name]
             for ix, tg in enumerate(contacts_by_name.values()):
                 tg_list["Contact {}".format(ix + 1)] = tg.name_with_timeslot
                 contacts.add(tg)

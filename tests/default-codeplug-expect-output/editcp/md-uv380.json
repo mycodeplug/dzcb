@@ -1623,7 +1623,7 @@
       "Bandwidth": "25",
       "Name": "Hazel Dell 443.8",
       "RxFrequency": "443.8",
-      "TxFrequencyOffset": "5.0",
+      "TxFrequencyOffset": "5.025",
       "Power": "High"
     },
     {
@@ -48333,7 +48333,7 @@
       "ChannelMode": "Digital",
       "Name": "OR 1 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -48384,7 +48384,7 @@
       "ChannelMode": "Digital",
       "Name": "WA 2 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -48435,7 +48435,7 @@
       "ChannelMode": "Digital",
       "Name": "WA 1 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -48486,7 +48486,7 @@
       "ChannelMode": "Digital",
       "Name": "Cascades 1 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -48537,7 +48537,7 @@
       "ChannelMode": "Digital",
       "Name": "Local 1 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -48588,7 +48588,7 @@
       "ChannelMode": "Digital",
       "Name": "Local 2 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -48639,7 +48639,7 @@
       "ChannelMode": "Digital",
       "Name": "Parrot 1 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -48690,7 +48690,7 @@
       "ChannelMode": "Digital",
       "Name": "Audio Test 2 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -48741,7 +48741,7 @@
       "ChannelMode": "Digital",
       "Name": "BC 1 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -48792,7 +48792,7 @@
       "ChannelMode": "Digital",
       "Name": "Bridge 2 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -48843,7 +48843,7 @@
       "ChannelMode": "Digital",
       "Name": "Cactus 2 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -48894,7 +48894,7 @@
       "ChannelMode": "Digital",
       "Name": "Canada 2 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -48945,7 +48945,7 @@
       "ChannelMode": "Digital",
       "Name": "Hawaii 1-2 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -48996,7 +48996,7 @@
       "ChannelMode": "Digital",
       "Name": "Idaho 1 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -49047,7 +49047,7 @@
       "ChannelMode": "Digital",
       "Name": "Montana 2 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -49098,7 +49098,7 @@
       "ChannelMode": "Digital",
       "Name": "N.America 2 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -49149,7 +49149,7 @@
       "ChannelMode": "Digital",
       "Name": "Net 2 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -49200,7 +49200,7 @@
       "ChannelMode": "Digital",
       "Name": "PNW 1 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -49251,7 +49251,7 @@
       "ChannelMode": "Digital",
       "Name": "PNW 2 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -49302,7 +49302,7 @@
       "ChannelMode": "Digital",
       "Name": "PNW Rgnl 2 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -49353,7 +49353,7 @@
       "ChannelMode": "Digital",
       "Name": "PS1-DNU 1 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -49404,7 +49404,7 @@
       "ChannelMode": "Digital",
       "Name": "PS2-DNU 2 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -49455,7 +49455,7 @@
       "ChannelMode": "Digital",
       "Name": "TAC 1 2 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -49506,7 +49506,7 @@
       "ChannelMode": "Digital",
       "Name": "TAC 2 2 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -49557,7 +49557,7 @@
       "ChannelMode": "Digital",
       "Name": "TAC 3 2 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -49608,7 +49608,7 @@
       "ChannelMode": "Digital",
       "Name": "TAC 311 2 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -49659,7 +49659,7 @@
       "ChannelMode": "Digital",
       "Name": "USA 2 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -49710,7 +49710,7 @@
       "ChannelMode": "Digital",
       "Name": "Utah 2 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {
@@ -49761,7 +49761,7 @@
       "ChannelMode": "Digital",
       "Name": "WW English 2 MAZ",
       "RxFrequency": "145.21",
-      "TxFrequencyOffset": "2.8",
+      "TxFrequencyOffset": "2.78",
       "Power": "High"
     },
     {

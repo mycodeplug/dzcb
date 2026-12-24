@@ -358,3 +358,84 @@ print([(ct.name, ct.timeslot.value) for ct in cp.contacts])
     }
     expected = [("TG{}".format(n), ts) for n in range(1, 9) for ts in (1, 2)]
     assert [out.decode().strip() for out in outputs] == [str(expected)]
+
+
+@pytest.mark.parametrize(
+    "rx, tx, expected_tx",
+    [
+        ("442.125", "447.175", 447.175),  # 5.05 MHz split
+        ("147.435", "146.400", 146.4),  # 1.035 MHz split
+        ("147.000", "146.400", 146.4),
+        ("146.520", "146.520", 146.52),
+    ],
+)
+def test_odd_repeater_splits_keep_their_transmit_frequency(rx, tx, expected_tx):
+    analog = k7abd.Analog_from_csv(
+        [
+            "Zone,Channel Name,Bandwidth,Power,RX Freq,TX Freq,CTCSS Decode,CTCSS Encode,TX Prohibit",
+            "Z,Odd,25K,High,{},{},Off,Off,Off".format(rx, tx),
+        ]
+    )
+    assert analog["Z"][0].transmit_frequency == expected_tx
+
+    talkgroups = k7abd.Talkgroups_map_from_csv(["TG,99"])
+    others = k7abd.DigitalChannels_from_k7abd_csv(
+        [
+            "Zone,Channel Name,Power,RX Freq,TX Freq,Color Code,Talk Group,TimeSlot,Call Type,TX Permit",
+            "Z,Odd,High,{},{},1,TG,1,Group Call,Always".format(rx, tx),
+        ],
+        talkgroups,
+    )
+    assert others["Z"][0].transmit_frequency == expected_tx
+
+    (repeater,) = k7abd.DigitalRepeaters_from_k7abd_csv(
+        [
+            "Zone Name,Comment,Power,RX Freq,TX Freq,Color Code,TG",
+            "Rep;REP,,High,{},{},1,1".format(rx, tx),
+        ],
+        talkgroups,
+    )
+    assert repeater.transmit_frequency == expected_tx
+
+
+def test_repeaters_without_a_code_get_their_own_grouplist_name():
+    """
+    The group list is named after the repeater's code, or the start of its
+    name. Outputs refer to group lists by name, so the names can't collide.
+    """
+    talkgroups = k7abd.Talkgroups_map_from_csv(["North TG,1", "", "South TG,2"])
+    repeaters = tuple(
+        k7abd.DigitalRepeaters_from_k7abd_csv(
+            [
+                "Zone Name,Comment,Power,RX Freq,TX Freq,Color Code,North TG,South TG",
+                "Seattle North,,High,442.0,447.0,1,1,-",
+                "Seattle South,,High,443.0,448.0,1,-,1",
+                "Seattle South East,,High,444.0,449.0,1,-,1",
+            ],
+            talkgroups,
+        )
+    )
+    cp = k7abd.Codeplug_from_zone_dicts({"Seattle": repeaters})
+    assert [
+        (ch.name, ch.grouplist_name(cp), [tg.name for tg in cp.lookup(ch.grouplist).contacts])
+        for ch in cp.channels
+    ] == [
+        ("Seattle North", "Seatt TGS", ["North TG"]),
+        ("Seattle South", "Seatt TGS 0", ["South TG"]),
+        # the same talkgroups as Seattle South, so the same name is fine
+        ("Seattle South East", "Seatt TGS 0", ["South TG"]),
+    ]
+
+
+def test_digital_others_zone_name_header():
+    """Digital-Others accepts "Zone Name", like Digital-Repeaters, or "Zone"."""
+    talkgroups = k7abd.Talkgroups_map_from_csv(["TG,99"])
+    for header in ("Zone", "Zone Name"):
+        zones = k7abd.DigitalChannels_from_k7abd_csv(
+            [
+                header + ",Channel Name,Power,RX Freq,TX Freq,Color Code,Talk Group,TimeSlot",
+                "Hotspot,HS,Low,433.45,433.45,1,TG,2",
+            ],
+            talkgroups,
+        )
+        assert [ch.name for ch in zones["Hotspot"]] == ["HS"]

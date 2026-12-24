@@ -134,13 +134,18 @@ AnalogChannel_name_maps = dict(
 )
 
 
+def _scanlist_name(c, codeplug):
+    name = c.scanlist_name(codeplug)
+    return dzcb.munge.zone_name(name, NAME_MAX) if name else None
+
+
 def AnalogChannel_to_dict(c, codeplug):
     d = DefaultChannel.copy()
     d.update(
         {
             "ChannelMode": "Analog",
             "Bandwidth": c.bandwidth.value,
-            "ScanList": dzcb.munge.zone_name(c.scanlist_name(codeplug), NAME_MAX),
+            "ScanList": _scanlist_name(c, codeplug),
         }
     )
     d.update(
@@ -204,8 +209,8 @@ def DigitalChannel_to_dict(c, codeplug, contacts_by_id):
             "ChannelMode": "Digital",
             "RepeaterSlot": str(c.talkgroup.timeslot) if c.talkgroup else 1,
             "ContactName": talkgroup_name,
-            "GroupList": str(c.grouplist_name(codeplug)) if c.grouplist else None,
-            "ScanList": dzcb.munge.zone_name(c.scanlist_name(codeplug), NAME_MAX),
+            "GroupList": c.grouplist_name(codeplug),
+            "ScanList": _scanlist_name(c, codeplug),
         }
     )
     d.update(

@@ -236,8 +236,12 @@ class Channel:
     _uid = attr.ib(factory=uuid.uuid4, eq=False, repr=False)
 
     def scanlist_name(self, codeplug):
+        """Name of this channel's scanlist, or None if the codeplug hasn't got it"""
         if self.scanlist:
-            return codeplug.lookup(self.scanlist).name
+            try:
+                return codeplug.lookup(self.scanlist).name
+            except KeyError:
+                return None  # excluded, or pruned because it was empty
 
     @property
     def short_name(self):
@@ -350,8 +354,12 @@ class DigitalChannel(Channel):
         ]
 
     def grouplist_name(self, codeplug):
+        """Name of this channel's grouplist, or None if the codeplug hasn't got it"""
         if self.grouplist:
-            return codeplug.lookup(self.grouplist).name
+            try:
+                return codeplug.lookup(self.grouplist).name
+            except KeyError:
+                return None  # excluded, or pruned because it was empty
 
     @property
     def zone_name(self):
@@ -560,27 +568,36 @@ class Replacements(Ordering):
     @classmethod
     def from_csv(cls, replacements_csv):
         csvr = csv.DictReader(replacements_csv)
-        f_r_map = {"pattern": {}, "repl": {}}
+        kinds = ("pattern", "repl")
+        f_r_tuples = {}
         for r in csvr:
+            # a pattern and its replacement are on the same row, and an empty
+            # replacement removes the text that the pattern matches
+            row = {}
             for header, item in r.items():
-                if not item:
-                    continue
+                if not header:
+                    continue  # a cell beyond the header row
                 obj, _, f_r = header.partition("_")
                 obj_l = obj.lower()
                 if obj_l not in cls.object_names:
+                    if not item:
+                        continue
                     raise KeyError("{!r} not in {!r}".format(obj, cls.object_names))
-                try:
-                    f_r_map[f_r.lower()].setdefault(obj_l, []).append(item)
-                except KeyError as ke:
+                if f_r.lower() not in kinds:
+                    if not item:
+                        continue
                     raise KeyError(
                         "Expecting one of {!r}, not {}".format(
-                            tuple(f"{obj_l}_{k}" for k in f_r_map),
+                            tuple(f"{obj_l}_{k}" for k in kinds),
                             header,
                         ),
-                    ) from ke
-        f_r_tuples = {}
-        for obj, find_pats in f_r_map["pattern"].items():
-            f_r_tuples[obj] = tuple(zip(find_pats, f_r_map["repl"][obj]))
+                    )
+                row.setdefault(obj_l, {})[f_r.lower()] = item or ""
+            for obj_l, find_replace in row.items():
+                if find_replace.get("pattern"):
+                    f_r_tuples.setdefault(obj_l, []).append(
+                        (find_replace["pattern"], find_replace.get("repl", ""))
+                    )
         return cls(**f_r_tuples)
 
 
@@ -776,7 +793,9 @@ class Codeplug:
                 ordering_list = getattr(ordering, obj_type, None)
                 if ordering_list:
                     munge_result = munge(objects, ordering_list)
-                    if munge_result:
+                    # an empty list is a result too: nothing was included,
+                    # or everything was excluded
+                    if munge_result is not None:
                         cp[obj_type] = munge_result
 
         # keep objects in the include list
@@ -975,11 +994,15 @@ class Codeplug:
             return self
         scanlists = {sl.name: sl for sl in self.scanlists}
         for sl_name, channels in scanlist_dicts.items():
-            scanlists[sl_name] = ScanList.from_names(
+            scanlist = ScanList.from_names(
                 name=sl_name,
                 channel_names=channels,
                 channels=self.channels,
             )
+            if sl_name in scanlists:
+                # channels refer to their scanlist by id, so keep it
+                scanlist = attr.evolve(scanlist, id=scanlists[sl_name]._id)
+            scanlists[sl_name] = scanlist
 
         return attr.evolve(self, scanlists=scanlists.values())
 

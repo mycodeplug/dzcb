@@ -1030,7 +1030,7 @@ class Dmrconfig_Codeplug:
                 codeplug = codeplug.filter(ranges=template.ranges)
             if template.radio:
                 table_params["radio"] = template.radio
-            if template.include_docs:
+            if template.include_docs is not None:
                 table_params["include_docs"] = template.include_docs
         return cls(
             table=Table(

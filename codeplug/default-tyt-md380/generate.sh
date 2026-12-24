@@ -15,4 +15,4 @@ python -m dzcb \
                                $DIR/md390-vhf.json \
     --scanlists-json $DIR/scanlists.json \
     --exclude $DIR/exclude.csv \
--- $OUTPUT/$(dirname "$DIR")
+-- "$OUTPUT/$(basename "$DIR")"

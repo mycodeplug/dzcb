@@ -1,8 +1,13 @@
+import csv
+import json
 from pathlib import Path
 import os
 
+import attr
 import pytest
 
+import dzcb.anytone
+import dzcb.farnsworth
 import dzcb.model
 
 
@@ -334,3 +339,71 @@ def test_order_zone_channels():
         assert zone_names(
             order=ordering(channels=[name]), replacements=replacements
         ) == ["NewCAD", "NewAD", "CA", "CA"]
+
+
+def test_replacements_with_an_empty_replacement():
+    """An empty repl removes the match, and later rows keep their own repl."""
+    replacements = dzcb.model.Replacements.from_csv(
+        [
+            "zones_pattern,zones_repl,channels_pattern,channels_repl",
+            " Repeaters$,,A1,",
+            "^Z_,Zone ,,",
+        ]
+    )
+    assert replacements.zones == ((" Repeaters$", ""), ("^Z_", "Zone "))
+    assert replacements.channels == (("A1", ""),)
+
+
+def test_include_that_matches_nothing_keeps_nothing(complex_codeplug):
+    cp = complex_codeplug.filter(include=dzcb.model.Ordering(zones=["No Such Zone"]))
+    assert cp.zones == ()
+
+
+def test_exclude_that_matches_everything(complex_codeplug):
+    cp = complex_codeplug.filter(exclude=dzcb.model.Ordering(scanlists=[".*"]))
+    assert cp.scanlists == ()
+    cp = complex_codeplug.filter(exclude=dzcb.model.Ordering(channels=[".*"]))
+    assert cp.channels == ()
+    assert cp.zones == ()
+    assert cp.scanlists == ()
+
+
+def _two_zone_codeplug():
+    channels = (
+        dzcb.model.AnalogChannel("A1", "146.520", "0.6"),
+        dzcb.model.AnalogChannel("A2", "446.530", "5.0"),
+    )
+    scanlists = (
+        dzcb.model.ScanList("Z1", channels[:1]),
+        dzcb.model.ScanList("Z2", channels[1:]),
+    )
+    return dzcb.model.Codeplug(
+        channels=tuple(
+            attr.evolve(ch, scanlist=sl) for ch, sl in zip(channels, scanlists)
+        ),
+        scanlists=scanlists,
+        zones=(
+            dzcb.model.Zone("Z1", channels[:1], channels[:1]),
+            dzcb.model.Zone("Z2", channels[1:], channels[1:]),
+        ),
+    )
+
+
+def test_replaced_scanlist_keeps_its_channels():
+    """Channels of a scanlist that scanlists.json redefines still point at it."""
+    cp = _two_zone_codeplug().replace_scanlists({"Z1": ["A1", "A2"]})
+    assert names(cp.scanlists[0].channels) == ("A1", "A2")
+    assert [ch.scanlist_name(cp) for ch in cp.channels] == ["Z1", "Z2"]
+
+
+def test_excluded_scanlist_outputs(tmp_path):
+    """A channel whose scanlist was excluded has no scanlist in the outputs."""
+    cp = _two_zone_codeplug().filter(exclude=dzcb.model.Ordering(scanlists=["Z1"]))
+    assert [ch.scanlist_name(cp) for ch in cp.channels] == [None, "Z2"]
+
+    dzcb.anytone.Codeplug_to_anytone_csv(cp, tmp_path, models=["878_1_21"])
+    with (tmp_path / "878_1_21" / "Channel.CSV").open(newline="") as f:
+        assert [r["Scan List"] for r in csv.DictReader(f)] == ["None", "Z2"]
+
+    editcp = json.loads(dzcb.farnsworth.Codeplug_to_json(cp))
+    assert [ch["ScanList"] for ch in editcp["Channels"]] == ["None", "Z2"]
