@@ -250,9 +250,10 @@ class CodeplugRecipe:
     :param output_anytone: if True, target the latest CPS version for each support radio.
         Otherwise a sequence of supported radio/CPS strings is expected:
 
-            * "578_1_11"
+            * "578_1_11", "578_1_21", "578_1_22"
             * "868_1_39"
-            * "878_1_21"
+            * "878_1_21", "878_4_00"
+            * "890_1_05" (alias "890_1_03")
 
     :param output_dmrconfig: if True, target all default dmrconfig templates.
         Otherwise a sequence of Path to dmrconfig template conf files is expected.
