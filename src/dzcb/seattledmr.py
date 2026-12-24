@@ -17,27 +17,32 @@ SEATTLE_DMR_TALKGROUPS = (
     "http://seattledmr.org/ConfigBuilder/Talkgroups-Seattle-addon.csv",
     "https://github.com/mycodeplug/dzcb/raw/d6af2e1d233441cea3bd4d697f70a408adfcfd2b/codeplug/mirror/Talkgroups__SeattleDMR_2025_10_01.csv"
 )
+REQUEST_TIMEOUT = 30  # seconds
 REPEATER_FILENAME = "Digital-Repeaters__SeattleDMR.csv"
 TALKGROUPS_FILENAME = "Talkgroups__SeattleDMR.csv"
 
 
+def fetch(urls):
+    """
+    Download the first of urls that works.
+
+    :return: requests.Response
+    """
+    error = None
+    for url in urls:
+        try:
+            resp = requests.get(url, timeout=REQUEST_TIMEOUT)
+            resp.raise_for_status()
+            return resp
+        except requests.RequestException as e:
+            logger.warning("Cannot retrieve SeattleDMR data from %s: %s", url, e)
+            error = e
+    raise error
+
+
 def cache_repeaters(output_dir):
-    for dr_url in SEATTLE_DMR_REPEATERS:
-        try:
-            repeaters = requests.get(dr_url)
-            if repeaters.status_code < 300:
-                break
-        except requests.ConnectionError:
-            pass
-    repeaters.raise_for_status()
-    for tg_url in SEATTLE_DMR_TALKGROUPS:
-        try:
-            talkgroups = requests.get(tg_url)
-            if talkgroups.status_code < 300:
-                break
-        except requests.ConnectionError:
-            pass
-    talkgroups.raise_for_status()
+    repeaters = fetch(SEATTLE_DMR_REPEATERS)
+    talkgroups = fetch(SEATTLE_DMR_TALKGROUPS)
     outpath = Path(output_dir)
     rp_out = outpath / REPEATER_FILENAME
     with rp_out.open("w", newline="") as f:
@@ -56,6 +61,8 @@ def cache_repeaters(output_dir):
         for line in talkgroups.text.splitlines(True):
             line = re.sub(r"Link([0-9]+)", r"Link \1", line)
             f.write(line)
+        if not talkgroups.text.endswith("\n"):
+            f.write("\n")
         f.write("TAC 8-2,8958\n")
     logger.info("Cache SeattleDMR k7abd talkgroups to '%s'", tg_out)
 
