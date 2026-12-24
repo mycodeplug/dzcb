@@ -289,3 +289,48 @@ def test_prune_follows_renamed_channels():
 def test_prune_drops_excluded_channel_not_its_same_rf_twin():
     cp = _same_rf_codeplug().filter(exclude=dzcb.model.Ordering(channels=["K7RPT"]))
     assert _zone_member_names(cp) == {"Spokane": ["N7WRQ Spokane Mica"]}
+
+
+def test_order_zone_channels():
+    """channels named in the ordering move, and the rest of the zone keeps its order"""
+    channels = [
+        dzcb.model.AnalogChannel(name, freq)
+        for name, freq in (("C", 146.1), ("A", 146.2), ("D", 146.3), ("B", 146.4))
+    ]
+    cp = dzcb.model.Codeplug(
+        # a different order from the zones
+        channels=sorted(channels, key=lambda ch: ch.name),
+        zones=[
+            dzcb.model.Zone("All", channels, channels[1:]),
+            dzcb.model.Zone("Other", channels[:2], channels[:2]),
+        ],
+    )
+
+    def zone_names(**kwargs):
+        ordered = cp.filter(**kwargs)
+        return [
+            "".join(ch.name for ch in chs)
+            for zn in ordered.zones
+            for chs in (zn.channels_a, zn.channels_b)
+        ]
+
+    ordering = dzcb.model.Ordering
+    assert zone_names() == ["CADB", "ADB", "CA", "CA"]
+    assert zone_names(order=ordering(channels=["B", "D"])) == [
+        "BDCA",
+        "BDA",
+        "CA",
+        "CA",
+    ]
+    assert zone_names(reverse_order=ordering(channels=["C", "A"])) == [
+        "DBAC",
+        "DBA",
+        "AC",
+        "AC",
+    ]
+    replacements = dzcb.model.Replacements(channels=(("B", "New"),))
+    # by the replaced name or the original one
+    for name in ("New", "B"):
+        assert zone_names(
+            order=ordering(channels=[name]), replacements=replacements
+        ) == ["NewCAD", "NewAD", "CA", "CA"]

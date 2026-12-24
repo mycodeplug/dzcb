@@ -370,6 +370,9 @@ Any remaining objects are sorted according to the order specified in the file
 passed to `--order`. Similarly, a file may be specified as `--reverse-order` which
 will sort in reverse, starting from the end of the list.
 
+Channels named in the file also go first (or last, for `--reverse-order`) in each zone
+that has them. The other channels in a zone keep their order, such as nearest first.
+
 See example: [`codeplug/default/order.csv`](/codeplug/default/order.csv)
 
 ## `--replacements`

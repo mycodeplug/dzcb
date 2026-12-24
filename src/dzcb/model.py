@@ -762,6 +762,31 @@ class Codeplug:
                 reverse=reverse,
             )
 
+        def order_zone_channels(zones):
+            """
+            Move channels named in the ordering to the front (or end) of their
+            zones. The others keep their order, which may be by distance or
+            talkgroup, rather than following the overall channel list.
+            """
+
+            def _order_channels(channels):
+                if order and order.channels:
+                    channels = _order_filter(channels, order.channels)
+                if reverse_order and reverse_order.channels:
+                    channels = _order_filter(
+                        channels, reverse_order.channels, reverse=True
+                    )
+                return channels
+
+            return [
+                attr.evolve(
+                    zn,
+                    channels_a=_order_channels(zn.channels_a),
+                    channels_b=_order_channels(zn.channels_b),
+                )
+                for zn in zones
+            ]
+
         # regex find and replace
         def _replace_filter(objects, ordering_list):
             pats = tuple((re.compile(p), r) for p, r in ordering_list)
@@ -863,7 +888,12 @@ class Codeplug:
         cp["scanlists"] = ScanList.prune_missing_channels(
             cp["scanlists"], cp["channels"], removed
         )
-        cp["zones"] = Zone.prune_missing_channels(cp["zones"], cp["channels"], removed)
+        # like the objects above, order by the original names, then the replaced ones
+        cp["zones"] = order_zone_channels(
+            Zone.prune_missing_channels(
+                order_zone_channels(cp["zones"]), cp["channels"], removed
+            )
+        )
 
         return attr.evolve(self, **cp)
 
