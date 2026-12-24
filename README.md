@@ -135,8 +135,8 @@ a talkgroup on the radio also switches to that talkgroup's timeslot.
 * An RX group list holds 32 talkgroups. The ones left out are named in the log. They are
   still in the radio's contacts.
 * If a talkgroup ID is on timeslot 1 at some repeaters and timeslot 2 at others, the radio
-  uses the same timeslot for it everywhere. `dzcb` logs a warning that names the repeaters
-  where that is wrong.
+  uses the same timeslot for it everywhere. `dzcb` picks the one that is right at the most
+  repeaters, and logs a warning that names the others.
 * Scan lists are written as zones, because the editor doesn't import scan lists.
 * Channels outside 136-174 MHz and 400-480 MHz are left out.
 

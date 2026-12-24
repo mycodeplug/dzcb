@@ -9,6 +9,7 @@ and each talkgroup's contact carries its timeslot, so choosing a talkgroup on
 the radio also switches to the right timeslot. Because of that, this output
 needs the codeplug as it is before `Codeplug.expand_static_talkgroups`.
 """
+from collections import Counter
 import json
 import logging
 import re
@@ -130,11 +131,31 @@ def _trim_talkgroups(talkgroups, description):
     return tuple(kept)
 
 
+def _most_used_timeslot_first(contacts, channel_talkgroups):
+    """
+    Order contacts with the same ID by how many channels have them in a group list.
+
+    The radio looks up a chosen talkgroup by ID and takes the timeslot of the
+    first contact that matches, so this makes it right at the most repeaters.
+    Other contacts keep their places.
+    """
+    uses = Counter(tg for _, talkgroups in channel_talkgroups for tg in talkgroups)
+    places = {}
+    for ix, ct in enumerate(contacts):
+        places.setdefault((ct.dmrid, ct.kind), []).append(ix)
+    ordered = list(contacts)
+    for indexes in places.values():
+        # the sort is stable, so a tie keeps the original order
+        same_id = sorted((contacts[ix] for ix in indexes), key=lambda c: -uses[c])
+        for ix, ct in zip(indexes, same_id):
+            ordered[ix] = ct
+    return tuple(ordered)
+
+
 def _warn_ambiguous_timeslots(contacts, channel_talkgroups):
     """
-    The radio looks up a chosen talkgroup by ID and takes the timeslot of the
-    first contact that matches, so an ID used on both timeslots is only right
-    for some of the repeaters that carry it.
+    An ID used on both timeslots is only right for some of the repeaters that
+    carry it. See _most_used_timeslot_first
     """
     first = {}
     for ct in contacts:
@@ -242,14 +263,15 @@ def Codeplug_to_radiofoundry_yaml(cp):
             used.add(ch.talkgroup)
         if gl:
             used.update(gl[1])
-    contacts = _limit(
-        tuple(ct for ct in cp.contacts if ct in used), CONTACTS_MAX, "Contacts"
+    channel_talkgroups = [
+        (ch, gl[1]) for ch, gl in zip(channels, channel_grouplists) if gl
+    ]
+    contacts = _most_used_timeslot_first(
+        tuple(ct for ct in cp.contacts if ct in used), channel_talkgroups
     )
+    contacts = _limit(contacts, CONTACTS_MAX, "Contacts")
     contact_ids = {ct: "cont{}".format(ix) for ix, ct in enumerate(contacts, start=1)}
-    _warn_ambiguous_timeslots(
-        contacts,
-        [(ch, gl[1]) for ch, gl in zip(channels, channel_grouplists) if gl],
-    )
+    _warn_ambiguous_timeslots(contacts, channel_talkgroups)
 
     lines = ["contacts:" if contacts else "contacts: []"]
     for ct in contacts:

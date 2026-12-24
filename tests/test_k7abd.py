@@ -1,6 +1,8 @@
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -330,3 +332,29 @@ def test_channel_in_two_zones_is_not_replaced_by_same_rf_twin():
     assert members(cp.filter(exclude=Ordering(channels=["Portland"]))) == {
         "East": ["Spokane"]
     }
+
+
+def test_contact_order_is_the_same_every_run():
+    """a set's order depends on the hash seed, so build in separate processes"""
+    script = """
+from dzcb.k7abd import Codeplug_from_zone_dicts
+from dzcb.model import DigitalChannel, Talkgroup
+
+tgs = [
+    Talkgroup("TG{}".format(n), n, timeslot=ts) for n in range(1, 9) for ts in (2, 1)
+]
+channel = DigitalChannel("Hill", 440.0, static_talkgroups=tgs)
+cp = Codeplug_from_zone_dicts({"Zone": [channel]})
+print([(ct.name, ct.timeslot.value) for ct in cp.contacts])
+"""
+    outputs = {
+        subprocess.run(
+            [sys.executable, "-c", script],
+            env={**os.environ, "PYTHONHASHSEED": str(seed)},
+            check=True,
+            stdout=subprocess.PIPE,
+        ).stdout
+        for seed in range(1, 5)
+    }
+    expected = [("TG{}".format(n), ts) for n in range(1, 9) for ts in (1, 2)]
+    assert [out.decode().strip() for out in outputs] == [str(expected)]

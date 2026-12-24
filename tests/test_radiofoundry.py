@@ -303,6 +303,37 @@ def test_talkgroup_on_both_timeslots_warns(caplog):
     assert "it's on timeslot 2 at: Valley" in caplog.text
 
 
+def test_most_used_timeslot_comes_first(caplog):
+    # by name and timeslot, the slot 1 contact would come first
+    pairs = [
+        repeater("Odd", (Talkgroup("USA", 3100, timeslot=1),)),
+        repeater("Hill", (Talkgroup("USA", 3100, timeslot=2),), frequency=441.0),
+        repeater("Valley", (Talkgroup("USA", 3100, timeslot=2),), frequency=442.0),
+    ]
+    # channels with one talkgroup don't count: they use their own contact
+    simplex = [
+        DigitalChannel(
+            "S{}".format(n), 443.0 + n, talkgroup=Talkgroup("USA", 3100, timeslot=1)
+        )
+        for n in range(3)
+    ]
+    text = Codeplug_to_radiofoundry_yaml(
+        codeplug([ch for ch, _ in pairs] + simplex, [gl for _, gl in pairs])
+    )
+    assert "id: cont1" in section(text, "contacts")[0]
+    assert "TS2" in section(text, "contacts")[0]
+    assert "it's on timeslot 1 at: Odd" in caplog.text
+    # every channel still starts on the right timeslot
+    assert [(ch["contact"], ch["timeSlot"]) for ch in channel_dicts(text)] == [
+        ("cont2", "TS1"),
+        ("cont1", "TS2"),
+        ("cont1", "TS2"),
+        ("cont2", "TS1"),
+        ("cont2", "TS1"),
+        ("cont2", "TS1"),
+    ]
+
+
 def test_same_talkgroup_and_timeslot_does_not_warn(caplog):
     tgs = (Talkgroup("USA", 3100, timeslot=2),)
     one, gl_one = repeater("Hill", tgs)
