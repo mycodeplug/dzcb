@@ -144,7 +144,11 @@ def Codeplug_from_zone_dicts(zone_dicts):
         )
     channels.extend(all_channels.values())
     return Codeplug(
-        contacts=sorted(list(contacts), key=lambda c: c.name),
+        # `contacts` is a set, so sort by everything that can differ. Otherwise a
+        # talkgroup on both timeslots changes places from one run to the next.
+        contacts=sorted(
+            contacts, key=lambda c: (c.name, c.timeslot.value, c.dmrid, c.kind.value)
+        ),
         channels=channels,
         grouplists=grouplists,
         scanlists=sorted(list(scanlists), key=lambda s: s.name),

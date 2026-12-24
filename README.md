@@ -119,6 +119,50 @@ contain the 4 CSV files used by the program:
   
 Note: these files are actually semicolon separated.
 
+## RadioFoundry YAML
+
+For radios running [RadioFoundry](https://github.com/RadioFoundry/RadioFoundry)
+firmware. If `--radiofoundry` is specified, the `radiofoundry` subdir of the output
+directory will contain `codeplug.yaml`. Open it in the
+[Codeplug Editor](https://radiofoundry.org/docs/user/04-programming), set your DMR ID
+and callsign if the editor doesn't have them yet, and write it to the radio. Opening
+the file replaces the channels, zones, contacts and RX group lists in the editor.
+
+To fill in the radio's own settings too, give one or more template files, such as
+`--radiofoundry my-radio.yaml`. Each one makes an output file of the same name:
+
+```yaml
+settings:
+  defaultID: id1
+  boot:
+    message1: N0CALL        # boot text, 16 characters a line
+    message2: Your Name
+radioIDs:
+  - dmr: {id: id1, name: N0CALL, number: 1234567}   # name: 8 characters
+radioFoundry:
+  modeSettings:
+    YSF: {callsign: N0CALL}                         # 10 characters
+```
+
+`$DATE` in a template becomes the build date, as in a dmrconfig template.
+`dzcb` copies the `settings`, `radioIDs` and `radioFoundry` sections as they are and
+ignores the rest, so a YAML file saved from the Codeplug Editor also works. The format is
+in the [spec](https://github.com/RadioFoundry/RadioFoundry/blob/main/docs/spec/qdmr-yaml.md).
+With a `radioFoundry` section, opening the file also replaces the trunked systems and the
+P25, NXDN and YSF settings in the editor, and resets the ones the section leaves out.
+
+Each repeater is one channel, with its static talkgroups in an RX group list. Choosing
+a talkgroup on the radio also switches to that talkgroup's timeslot.
+
+* The radio hears one timeslot at a time: the one the chosen talkgroup is on.
+* An RX group list holds 32 talkgroups. The ones left out are named in the log. They are
+  still in the radio's contacts.
+* If a talkgroup ID is on timeslot 1 at some repeaters and timeslot 2 at others, the radio
+  uses the same timeslot for it everywhere. `dzcb` picks the one that is right at the most
+  repeaters, and logs a warning that names the others.
+* Scan lists are written as zones, because the editor doesn't import scan lists.
+* Channels outside 136-174 MHz and 400-480 MHz are left out.
+
 # Input Format
 
 ## K7ABD style
@@ -326,6 +370,9 @@ Any remaining objects are sorted according to the order specified in the file
 passed to `--order`. Similarly, a file may be specified as `--reverse-order` which
 will sort in reverse, starting from the end of the list.
 
+Channels named in the file also go first (or last, for `--reverse-order`) in each zone
+that has them. The other channels in a zone keep their order, such as nearest first.
+
 See example: [`codeplug/default/order.csv`](/codeplug/default/order.csv)
 
 ## `--replacements`
@@ -429,6 +476,7 @@ usage: python -m dzcb [-h] [--pnwdigital] [--seattledmr] [--default-k7abd] [--k7
                    [--exclude [CSV [CSV ...]]] [--order [CSV [CSV ...]]] [--reverse-order [CSV [CSV ...]]]
                    [--replacements [CSV [CSV ...]]] [--anytone [RADIO [RADIO ...]]] [--dmrconfig-template [CONF [CONF ...]]]
                    [--farnsworth-template-json [JSON [JSON ...]]] [--gb3gf [RADIO [RADIO ...]]]
+                   [--radiofoundry [YAML [YAML ...]]]
                    outdir
 
 dzcb: DMR Zone Channel Builder
@@ -474,6 +522,10 @@ optional arguments:
   --gb3gf [RADIO [RADIO ...]]
                         Generate GB3GF CSV files in the 'gb3gf' subdir for the given radio types. If no radios are provided,
                         use default: (opengd77)
+  --radiofoundry [YAML [YAML ...]]
+                        Generate YAML codeplugs for the RadioFoundry Codeplug Editor in the 'radiofoundry' subdir based on
+                        the given template YAML files, which hold the DMR ID, callsign and other radio settings. If no
+                        templates are provided, those settings are left out.
 ```
 
 ## Python API

@@ -70,6 +70,7 @@ def test_default_codeplug(tmp_path):
             str(input_dir / "md380-int.conf"),
             str(input_dir / "md-uv380-int.conf"),
             "--gb3gf",
+            "--radiofoundry",
             "--",
             str(output_dir),
         ],
@@ -108,6 +109,7 @@ def test_default_recipe(tmp_path):
             input_dir / "md-uv390.json",
         ],
         output_gb3gf=True,
+        output_radiofoundry=True,
     )
     recipe.generate(output_dir)
 
