@@ -334,3 +334,30 @@ def test_order_zone_channels():
         assert zone_names(
             order=ordering(channels=[name]), replacements=replacements
         ) == ["NewCAD", "NewAD", "CA", "CA"]
+
+
+def test_replacements_with_an_empty_replacement():
+    """An empty repl removes the match, and later rows keep their own repl."""
+    replacements = dzcb.model.Replacements.from_csv(
+        [
+            "zones_pattern,zones_repl,channels_pattern,channels_repl",
+            " Repeaters$,,A1,",
+            "^Z_,Zone ,,",
+        ]
+    )
+    assert replacements.zones == ((" Repeaters$", ""), ("^Z_", "Zone "))
+    assert replacements.channels == (("A1", ""),)
+
+
+def test_include_that_matches_nothing_keeps_nothing(complex_codeplug):
+    cp = complex_codeplug.filter(include=dzcb.model.Ordering(zones=["No Such Zone"]))
+    assert cp.zones == ()
+
+
+def test_exclude_that_matches_everything(complex_codeplug):
+    cp = complex_codeplug.filter(exclude=dzcb.model.Ordering(scanlists=[".*"]))
+    assert cp.scanlists == ()
+    cp = complex_codeplug.filter(exclude=dzcb.model.Ordering(channels=[".*"]))
+    assert cp.channels == ()
+    assert cp.zones == ()
+    assert cp.scanlists == ()

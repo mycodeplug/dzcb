@@ -560,27 +560,36 @@ class Replacements(Ordering):
     @classmethod
     def from_csv(cls, replacements_csv):
         csvr = csv.DictReader(replacements_csv)
-        f_r_map = {"pattern": {}, "repl": {}}
+        kinds = ("pattern", "repl")
+        f_r_tuples = {}
         for r in csvr:
+            # a pattern and its replacement are on the same row, and an empty
+            # replacement removes the text that the pattern matches
+            row = {}
             for header, item in r.items():
-                if not item:
-                    continue
+                if not header:
+                    continue  # a cell beyond the header row
                 obj, _, f_r = header.partition("_")
                 obj_l = obj.lower()
                 if obj_l not in cls.object_names:
+                    if not item:
+                        continue
                     raise KeyError("{!r} not in {!r}".format(obj, cls.object_names))
-                try:
-                    f_r_map[f_r.lower()].setdefault(obj_l, []).append(item)
-                except KeyError as ke:
+                if f_r.lower() not in kinds:
+                    if not item:
+                        continue
                     raise KeyError(
                         "Expecting one of {!r}, not {}".format(
-                            tuple(f"{obj_l}_{k}" for k in f_r_map),
+                            tuple(f"{obj_l}_{k}" for k in kinds),
                             header,
                         ),
-                    ) from ke
-        f_r_tuples = {}
-        for obj, find_pats in f_r_map["pattern"].items():
-            f_r_tuples[obj] = tuple(zip(find_pats, f_r_map["repl"][obj]))
+                    )
+                row.setdefault(obj_l, {})[f_r.lower()] = item or ""
+            for obj_l, find_replace in row.items():
+                if find_replace.get("pattern"):
+                    f_r_tuples.setdefault(obj_l, []).append(
+                        (find_replace["pattern"], find_replace.get("repl", ""))
+                    )
         return cls(**f_r_tuples)
 
 
@@ -776,7 +785,9 @@ class Codeplug:
                 ordering_list = getattr(ordering, obj_type, None)
                 if ordering_list:
                     munge_result = munge(objects, ordering_list)
-                    if munge_result:
+                    # an empty list is a result too: nothing was included,
+                    # or everything was excluded
+                    if munge_result is not None:
                         cp[obj_type] = munge_result
 
         # keep objects in the include list
