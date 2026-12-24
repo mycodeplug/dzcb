@@ -39,7 +39,7 @@ one scored lead per site.
 
 ## Website exports
 
-RepeaterBook subscribers can use exports instead of a token:
+RepeaterBook subscribers can use exports, which don't need a token:
 
 1. Run a proximity search on repeaterbook.com and export it as **Custom CSV**.
 2. Include Callsign, Frequency, Input Frequency, PL Tone, TSQ Tone, City,
@@ -52,7 +52,7 @@ for Canada, use the code in the State column, such as `BC`. Custom CSV has no Us
 or Operational Status, so `dzcb` skips those filters with a warning. Exports are
 ignored when a token is set.
 
-RepeaterBook allows exports for your own non-commercial use only.
+RepeaterBook allows exports for your own non-commercial use only. See [Sharing](#sharing).
 
 ## Route zones
 
@@ -67,13 +67,19 @@ Rows with the same zone name are joined, for a highway that crosses states.
 Keep route exports in a subfolder such as `routes/`. Otherwise they are also used
 for proximity zones.
 
-## Your own API application
+## API requests
 
-If RepeaterBook has [approved your application](https://www.repeaterbook.com/api/token_request.php),
-`dzcb` can make the requests itself. Set:
+These are off until RepeaterBook approves the `dzcb` application. After that, with your
+own `dzcb` token in `DZCB_REPEATERBOOK_TOKEN`, `dzcb` will:
 
-* `DZCB_REPEATERBOOK_TOKEN`: your token
-* `DZCB_REPEATERBOOK_UA`: your approved User-Agent
+* download US amateur repeaters from the North America export (`api.export`), one state
+  at a time, 30 seconds apart
+* reuse each state's results for 24 hours, then delete them the next time it needs
+  RepeaterBook data
+* keep the raw results in your user cache folder, readable only by you (on Linux and macOS)
 
-`dzcb` waits 30 seconds between states. `REPEATERBOOK` takes precedence if it is
-also set.
+## Sharing
+
+Codeplugs and other build output with RepeaterBook data are for your own use only.
+Sharing them with other operators, or publishing them as CI artifacts or releases, needs
+separate written permission from RepeaterBook. This applies to website exports too.
