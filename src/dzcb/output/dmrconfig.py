@@ -1022,6 +1022,7 @@ class Dmrconfig_Codeplug:
 
     @classmethod
     def from_codeplug(cls, codeplug, template=None):
+        codeplug = codeplug.with_channel_types(AnalogChannel, DigitalChannel)
         table_params = {}
         if template is not None:
             template = DmrConfigTemplate.read_template(template)

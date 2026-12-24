@@ -19,6 +19,9 @@ following format.
   * Talkgroups__name-%Y-%m-%d.csv
     * Provides talkgroup name/number mapping
     * "name" in the filename should match with an associated Digital-Repeaters CSV
+  * YSF__name-%Y-%m-%d.csv
+    * System Fusion (C4FM) simplex and repeater frequencies. This is a dzcb
+      extension to the format. Like Analog, the "name" is not used.
 """
 import csv
 import logging
@@ -36,6 +39,8 @@ from dzcb.model import (
     GroupList,
     ScanList,
     Talkgroup,
+    YSFChannel,
+    YSFVoice,
     Zone,
 )
 import dzcb.tone
@@ -56,6 +61,9 @@ CTCSS_DECODE = "CTCSS Decode"
 CTCSS_ENCODE = "CTCSS Encode"
 TX_PROHIBIT = "TX Prohibit"
 TX_PERMIT = "TX Permit"
+TX_DGID = "TX DG-ID"
+RX_DGID = "RX DG-ID"
+VOICE = "Voice"
 ANALOG_CSV_FIELDS = [
     ZONE,
     CHANNEL_NAME,
@@ -156,6 +164,10 @@ def Codeplug_from_zone_dicts(zone_dicts):
     )
 
 
+def _is_on(value):
+    return (value or "").strip().lower() in ("on", "yes", "true", "1")
+
+
 def Analog_from_csv(analog_repeaters_csv):
     zones = {}
     csvr = csv.DictReader(analog_repeaters_csv)
@@ -174,12 +186,7 @@ def Analog_from_csv(analog_repeaters_csv):
             tone_decode = (
                 r[CTCSS_DECODE] if r[CTCSS_DECODE].lower() not in ("off", "") else None
             )
-            rx_only = (r.get(TX_PROHIBIT) or "").strip().lower() in (
-                "on",
-                "yes",
-                "true",
-                "1",
-            )
+            rx_only = _is_on(r.get(TX_PROHIBIT))
             zones.setdefault(zname, []).append(
                 AnalogChannel(
                     name=name,
@@ -195,6 +202,38 @@ def Analog_from_csv(analog_repeaters_csv):
             )
         except ValueError as ve:
             logger.info("Skipping channel {} / {}: {}".format(zname, name, ve))
+    return zones
+
+
+def YSF_from_csv(ysf_csv):
+    """
+    Read a YSF file. Zone, Channel Name, RX Freq and TX Freq are required; the
+    other columns may be blank or missing.
+
+    :param ysf_csv: iterable of CSV lines
+    :return: dict of zone_name -> list of YSFChannel
+    """
+    zones = {}
+    for r in csv.DictReader(ysf_csv):
+        zname, _, code = r[ZONE].partition(";")
+        name = r[CHANNEL_NAME]
+        try:
+            frequency = float(r[RX_FREQ])
+            channel = YSFChannel(
+                name=name,
+                code=code or None,
+                frequency=frequency,
+                offset=float(r[TX_FREQ]) - frequency,
+                power=(r.get(POWER) or "").strip() or "High",
+                rx_only=_is_on(r.get(TX_PROHIBIT)),
+                tx_dgid=(r.get(TX_DGID) or "").strip() or 0,
+                rx_dgid=(r.get(RX_DGID) or "").strip() or 0,
+                voice=(r.get(VOICE) or "").strip().upper() or YSFVoice.DN,
+            )
+        except ValueError as ve:
+            logger.warning("Skipping YSF channel %s / %s: %s", zname, name, ve)
+            continue
+        zones.setdefault(zname, []).append(channel)
     return zones
 
 
@@ -370,8 +409,8 @@ def Codeplug_from_k7abd(input_dir, merge_zones=False):
     """
     :param input_dir: directory on the filesystem containing K7ABD ACB files
     :param merge_zones: combine zones of the same name from different files into
-        one zone, in load order (Analog, Digital-Others, Digital-Repeaters files,
-        each sorted by name); otherwise later ones get a numbered name
+        one zone, in load order (Analog, Digital-Others, Digital-Repeaters, YSF
+        files, each sorted by name); otherwise later ones get a numbered name
     :return: Codeplug
     """
     d = Path(input_dir)
@@ -422,6 +461,14 @@ def Codeplug_from_k7abd(input_dir, merge_zones=False):
                     DigitalRepeaters_from_k7abd_csv(p.read_text().splitlines(), tg_csv)
                 )
             },
+            log_filename=p,
+            merge=merge_zones,
+        )
+        total_files += 1
+    for p in sorted(d.glob("YSF__*.csv")):
+        update_zones_channels(
+            zones,
+            YSF_from_csv(p.read_text().splitlines()),
             log_filename=p,
             merge=merge_zones,
         )
