@@ -227,7 +227,7 @@ and cleaned up a bit in [`dzcb.seattledmr`](./src/dzcb/seattledmr.py)
 
 ### Repeaterbook Proximity
 
-Builds analog zones from the repeaters near a location.
+Builds analog zones from the FM repeaters near a location.
 
 **Data provided by [repeaterbook.com](https://www.repeaterbook.com/).**
 
