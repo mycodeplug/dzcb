@@ -755,7 +755,7 @@ def Channel_to_dict(index, channel, codeplug):
         "Transmit Power": str(channel.power),
         "Band Width": channel.bandwidth.flattened([Bandwidth._25, Bandwidth._125]).value + "K",
         "PTT Prohibit": value_replacements[channel.rx_only],
-        "Scan List": channel.scanlist_name(codeplug),
+        "Scan List": channel.scanlist_name(codeplug) or NONE,
     }
     if isinstance(channel, AnalogChannel):
         d.update(AnalogChannel_to_dict(channel))

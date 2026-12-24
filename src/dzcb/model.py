@@ -236,8 +236,12 @@ class Channel:
     _uid = attr.ib(factory=uuid.uuid4, eq=False, repr=False)
 
     def scanlist_name(self, codeplug):
+        """Name of this channel's scanlist, or None if the codeplug hasn't got it"""
         if self.scanlist:
-            return codeplug.lookup(self.scanlist).name
+            try:
+                return codeplug.lookup(self.scanlist).name
+            except KeyError:
+                return None  # excluded, or pruned because it was empty
 
     @property
     def short_name(self):
@@ -350,8 +354,12 @@ class DigitalChannel(Channel):
         ]
 
     def grouplist_name(self, codeplug):
+        """Name of this channel's grouplist, or None if the codeplug hasn't got it"""
         if self.grouplist:
-            return codeplug.lookup(self.grouplist).name
+            try:
+                return codeplug.lookup(self.grouplist).name
+            except KeyError:
+                return None  # excluded, or pruned because it was empty
 
     @property
     def zone_name(self):
@@ -986,11 +994,15 @@ class Codeplug:
             return self
         scanlists = {sl.name: sl for sl in self.scanlists}
         for sl_name, channels in scanlist_dicts.items():
-            scanlists[sl_name] = ScanList.from_names(
+            scanlist = ScanList.from_names(
                 name=sl_name,
                 channel_names=channels,
                 channels=self.channels,
             )
+            if sl_name in scanlists:
+                # channels refer to their scanlist by id, so keep it
+                scanlist = attr.evolve(scanlist, id=scanlists[sl_name]._id)
+            scanlists[sl_name] = scanlist
 
         return attr.evolve(self, scanlists=scanlists.values())
 
