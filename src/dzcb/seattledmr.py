@@ -11,11 +11,11 @@ logger = logging.getLogger(__name__)
 
 SEATTLE_DMR_REPEATERS = (
     "http://seattledmr.org/ConfigBuilder/Digital-Repeaters-Seattle-addon.csv",
-    "https://github.com/mycodeplug/dzcb/raw/042788686ad192b3d7bff4da1d8c0fbca251cb6f/codeplug/mirror/Digital-Repeaters__SeattleDMR_2022_03_31.csv"
+    "https://github.com/mycodeplug/dzcb/raw/d6af2e1d233441cea3bd4d697f70a408adfcfd2b/codeplug/mirror/Digital-Repeaters__SeattleDMR_2025_10_01.csv"
 )
 SEATTLE_DMR_TALKGROUPS = (
     "http://seattledmr.org/ConfigBuilder/Talkgroups-Seattle-addon.csv",
-    "https://github.com/mycodeplug/dzcb/raw/042788686ad192b3d7bff4da1d8c0fbca251cb6f/codeplug/mirror/Talkgroups__SeattleDMR_2022_03_31.csv"
+    "https://github.com/mycodeplug/dzcb/raw/d6af2e1d233441cea3bd4d697f70a408adfcfd2b/codeplug/mirror/Talkgroups__SeattleDMR_2025_10_01.csv"
 )
 REPEATER_FILENAME = "Digital-Repeaters__SeattleDMR.csv"
 TALKGROUPS_FILENAME = "Talkgroups__SeattleDMR.csv"
