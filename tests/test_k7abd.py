@@ -201,3 +201,18 @@ def test_digital_repeaters_same_tg_different_ts():
     assert len(fw_cp["GroupLists"]) == 3
     for grouplist in fw_cp["GroupLists"]:
         assert grouplist["Contact"] == [tg_name]
+
+
+def test_analog_tx_prohibit_sets_rx_only():
+    csv_lines = [
+        "Zone,Channel Name,Bandwidth,Power,RX Freq,TX Freq,CTCSS Decode,CTCSS Encode,TX Prohibit",
+        "RX,GMRS-01,25K,High,462.5625,462.5625,Off,Off,On",
+        "RX,Ham,25K,High,146.52,146.52,Off,Off,Off",
+        "RX,NoColumn,25K,High,146.54,146.54,Off,Off,",
+    ]
+    zones = k7abd.Analog_from_csv(csv_lines)
+    assert [(ch.name, ch.rx_only) for ch in zones["RX"]] == [
+        ("GMRS-01", True),
+        ("Ham", False),
+        ("NoColumn", False),
+    ]
