@@ -139,6 +139,9 @@ Particularly be wary of trucated names.
   * To specify a **Private** call, suffix the talkgroup number with a "P"
 * `Digital-Other__ZoneName.csv` -- only really useful for digital simplex channels or private call
   * Zone, Channel Name, Power, RX Freq, TX Freq, Color Code, Talk Group, TimeSlot, Call Type, TX Permit
+  * TX Permit is one of "Always", "ChannelFree", "Same Color Code" (used when blank) or "Different Color Code".
+    dmrconfig and editcp output honor it, except that editcp has no "Different Color Code" and uses
+    "Color code" instead. Anytone output ignores it: "Always" for simplex, "Same Color Code" for repeaters.
 * `Digital-Repeaters__ZoneName.csv` -- each line is a digital channel with static talkgroup timeslot assignments
   * Zone Name, Comment, Power, RX Freq, TX Freq, Color Code, talkgroup1, talkgroup2, talkgroup3, ...
   * Typically the Zone Name field is semicolon separated: "Longer Name;LNM"
@@ -224,7 +227,8 @@ responses are retried after `Retry-After`.
 
 The optional `Exclusive` column keeps zones from overlapping: each repeater
 goes only to the nearest `Exclusive=Yes` zone whose radius, bands and other
-criteria accept it. Zones without it still get every repeater in range.
+criteria accept it. An exclusive zone needs Lat, Long and Distance. Zones
+without the column still get every repeater in range.
 
 The optional `Analog` column matches either `Analog Capable` or `FM Analog`,
 whichever the API returns. An empty criteria cell matches anything.
@@ -352,9 +356,11 @@ The default name format is: `"{Callsign} {Nearest City} {Landmark}"`
 By default, zones with the same name in different K7ABD files stay separate,
 and the later ones are numbered. With the recipe's `merge_zones=True` they
 become one zone: analog channels first (Analog files), then digital
-(Digital-Others, then Digital-Repeaters), each file in name order. Anytone
-zones can hold both kinds, so a route zone can carry its FM repeaters and a
-wide-area DMR talkgroup's sites together.
+(Digital-Others, then Digital-Repeaters), each file in name order. A channel
+that is in more than one of the files is added once. Anytone zones can hold
+both kinds, so a route zone can carry its FM repeaters and a wide-area DMR
+talkgroup's sites (from a Digital-Others file) together. Outputs that make a
+zone per repeater still do that for Digital-Repeaters entries.
 
 # Bonus: Trim the Contact List
 

@@ -180,6 +180,7 @@ AdmitCriteria_map = {
     AdmitCriteria.SAME_COLOR: "Color code",
 }
 
+
 def DigitalChannel_to_dict(c, codeplug, contacts_by_id):
     d = DefaultChannel.copy()
     talkgroup_name = "Parrot 1"
@@ -187,9 +188,15 @@ def DigitalChannel_to_dict(c, codeplug, contacts_by_id):
         # get the dedupe'd contact's name for the given ID
         talkgroup_name = str(contacts_by_id.get(c.talkgroup.dmrid, c.talkgroup).name)
 
-    admit_criteria = AdmitCriteria_map.get(c.admit_criteria, None)
-    if not admit_criteria:
-        raise ValueError("editcp does not support AdmitCriteria: {}".format(c.admit_criteria))
+    admit_criteria = AdmitCriteria_map.get(c.admit_criteria)
+    if admit_criteria is None:
+        admit_criteria = AdmitCriteria_map[AdmitCriteria.SAME_COLOR]
+        logger.warning(
+            "editcp does not support TX Permit %r (channel %r). Using %r.",
+            str(c.admit_criteria),
+            c.short_name,
+            admit_criteria,
+        )
 
     d.update(
         {

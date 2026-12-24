@@ -559,10 +559,10 @@ def _channel_resolver(channels, removed=None):
     because one K7ABD Digital-Repeaters row is evolved into a channel per
     talkgroup, and those share a _uid.
 
-    Then fall back to equality. k7abd.Codeplug_from_zone_dicts relies on it:
-    when the same channel (same RF and short name) appears in several zones,
-    Codeplug.channels keeps one copy and the other zones hold equal copies with
-    their own _uid. The fallback is skipped for references whose _uid is in
+    Then fall back to equality, for codeplugs whose containers were built with
+    equal copies of a channel rather than the channel itself.
+    (k7abd.Codeplug_from_zone_dicts gives such copies the same _uid, so they
+    match on identity.) The fallback is skipped for references whose _uid is in
     `removed` (channels a filter excluded), so an excluded channel isn't
     replaced by another repeater with identical RF settings.
     """

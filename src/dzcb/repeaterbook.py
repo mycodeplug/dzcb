@@ -364,6 +364,19 @@ def state_matches(repeater_state, wanted):
     return _state_key(repeater_state) in wanted
 
 
+def repeater_key(repeater):
+    """
+    Identify a repeater by callsign, output frequency and site (position to
+    about a kilometer).
+    """
+    return (
+        repeater["Callsign"].upper(),
+        round(float(repeater["Frequency"]), 4),
+        round(float(repeater["Lat"]), 2),
+        round(float(repeater["Long"]), 2),
+    )
+
+
 def iter_export_repeaters(path, states=None):
     """
     Yield repeaters from RepeaterBook website "Custom CSV" exports.
@@ -395,12 +408,7 @@ def iter_export_repeaters(path, states=None):
                 ):
                     continue
                 try:
-                    key = (
-                        repeater["Callsign"].upper(),
-                        round(float(repeater["Frequency"]), 4),
-                        round(float(repeater["Lat"]), 2),
-                        round(float(repeater["Long"]), 2),
-                    )
+                    key = repeater_key(repeater)
                 except ValueError:
                     continue
                 if key in seen:
@@ -411,6 +419,11 @@ def iter_export_repeaters(path, states=None):
         logger.info("Load RepeaterBook export %s: %s new records", export.name, count)
 
 
+def exports_path(exports=None):
+    """The given exports path, else DZCB_REPEATERBOOK_EXPORTS, else None."""
+    return exports or os.environ.get(REPEATERBOOK_EXPORTS_ENV, "").strip() or None
+
+
 def iter_repeaters(states=None, exports=None):
     """
     Yield repeaters from the API when a token is set, otherwise from website
@@ -419,7 +432,7 @@ def iter_repeaters(states=None, exports=None):
     :raise RepeaterbookAuthMissing: if there is no token and no export CSV
     """
     token = os.environ.get(REPEATERBOOK_TOKEN_ENV, "").strip()
-    exports = exports or os.environ.get(REPEATERBOOK_EXPORTS_ENV, "").strip() or None
+    exports = exports_path(exports)
     if exports and token:
         logger.info("%s is set; ignoring RepeaterBook exports in %s", REPEATERBOOK_TOKEN_ENV, exports)
     elif exports:
@@ -505,6 +518,20 @@ def matches_criteria(repeater, criteria):
         if str(value).lower() != str(repeater_field(repeater, field)).lower():
             return False
     return True
+
+
+def check_exclusive_zone(name, zone):
+    """Refuse an exclusive zone without a center and radius to compare."""
+    missing = [
+        field
+        for field in (CSV_LAT, CSV_LONG, CSV_DISTANCE)
+        if not str(zone.get(field) or "").strip()
+    ]
+    if missing:
+        raise RepeaterbookError(
+            "Zone {!r} is marked {}=Yes, which needs a center and radius; "
+            "missing: {}".format(name, CSV_EXCLUSIVE, ", ".join(missing))
+        )
 
 
 def zone_center(zone):
@@ -674,6 +701,8 @@ def resolve_pin(pin, zone_repeaters, pool):
         row = {LEADS_FIELDS[k]: v for k, v in pin.items() if k in LEADS_FIELDS}
         repeater = export_row_to_repeater(row)
         repeater.pop(EXPORT_MARKER, None)
+        # City is optional in the leads CSV, but the default name format uses it
+        repeater.setdefault("Nearest City", "")
         return repeater
     logger.warning(
         "Pinned lead %s %s not found in RepeaterBook data; add Input Frequency "
@@ -682,6 +711,14 @@ def resolve_pin(pin, zone_repeaters, pool):
         pin.get("Frequency"),
     )
     return None
+
+
+def _in_bands(repeater, bands):
+    """True if the repeater is on one of bands; non-amateur frequencies aren't."""
+    try:
+        return AmateurBands.get_normalized(repeater["Frequency"]) in bands
+    except ValueError:
+        return False
 
 
 def lead_order(repeaters, lead, center=None, bands=None, pins=(), pool=()):
@@ -704,7 +741,7 @@ def lead_order(repeaters, lead, center=None, bands=None, pins=(), pool=()):
         r for r in repeaters
         if all(r is not l for l in leaders)
         and repeater_score(r) > 0
-        and (not bands or AmateurBands.get_normalized(r["Frequency"]) in bands)
+        and (not bands or _in_bands(r, bands))
     ]
     candidates.sort(key=lambda r: lead_score(r, center), reverse=True)
     for r in candidates:
@@ -769,6 +806,9 @@ def zones_to_k7abd(
     check_coordinates(repeaters)
     zones = list(proximity_zones(input_csv))
     warn_missing_criteria(repeaters, zones)
+    for name, _, zone in zones:
+        if is_truthy(zone.get(CSV_EXCLUSIVE, "")):
+            check_exclusive_zone(name, zone)
     matched = {name: filter_repeaters(repeaters, zone) for name, _, zone in zones}
     exclusive = assign_exclusive_zones(
         [
@@ -855,7 +895,7 @@ def route_zones_to_k7abd(
         seen = set()
         repeaters = []
         for r in route_repeaters[name]:
-            key = (r["Callsign"].upper(), round(float(r["Frequency"]), 4))
+            key = repeater_key(r)
             if key not in seen:
                 seen.add(key)
                 repeaters.append(r)

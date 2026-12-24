@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 import dzcb.model
@@ -48,7 +50,7 @@ def test_farnsworth_admit_criteria(supported_admit_criteria_codeplug):
     assert len(cp.channels) > 0
 
     exp_cp = cp.expand_static_talkgroups()
-    json = dzcb.farnsworth.Codeplug_to_json(exp_cp)
+    dzcb.farnsworth.Codeplug_to_json(exp_cp)
 
 
 @pytest.fixture
@@ -81,11 +83,14 @@ def unsupported_admit_criteria_codeplug():
     )
 
 
-def test_farnsworth_unsupported_admit_criteria(unsupported_admit_criteria_codeplug):
+def test_farnsworth_unsupported_admit_criteria(
+    unsupported_admit_criteria_codeplug, caplog
+):
     cp = unsupported_admit_criteria_codeplug
     assert len(cp.channels) == 1
 
     exp_cp = cp.expand_static_talkgroups()
 
-    with pytest.raises(ValueError):
-        dzcb.farnsworth.Codeplug_to_json(exp_cp)
+    fw_cp = json.loads(dzcb.farnsworth.Codeplug_to_json(exp_cp))
+    assert [ch["AdmitCriteria"] for ch in fw_cp["Channels"]] == ["Color code"]
+    assert "Different Color Code" in caplog.text

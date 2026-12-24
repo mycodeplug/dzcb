@@ -27,6 +27,7 @@ from pathlib import Path
 import attr
 
 from dzcb.model import (
+    AdmitCriteria,
     AnalogChannel,
     Codeplug,
     Contact,
@@ -54,6 +55,7 @@ TX_FREQ = "TX Freq"
 CTCSS_DECODE = "CTCSS Decode"
 CTCSS_ENCODE = "CTCSS Encode"
 TX_PROHIBIT = "TX Prohibit"
+TX_PERMIT = "TX Permit"
 ANALOG_CSV_FIELDS = [
     ZONE,
     CHANNEL_NAME,
@@ -125,6 +127,11 @@ def Codeplug_from_zone_dicts(zone_dicts):
             # unique suffix
             while all_channels.get(ch.short_name) not in (ch, None):
                 ch = attr.evolve(ch, dedup_key=ch._dedup_key + 1)
+            stored_ch = all_channels.get(ch.short_name)
+            if stored_ch is not None:
+                # the same channel in another zone: only one copy is kept in
+                # Codeplug.channels, so share its identity with the others
+                ch = attr.evolve(ch, uid=stored_ch._uid)
             all_channels[ch.short_name] = ch
             updated_channels.append(ch)
         scanlists.append(attr.evolve(zscanlist, channels=updated_channels))
@@ -247,6 +254,28 @@ def DigitalRepeaters_from_k7abd_csv(digital_repeaters_csv, talkgroups_by_name):
         yield repeater
 
 
+def _admit_criteria(tx_permit, channel_name):
+    """
+    Convert a "TX Permit" cell to AdmitCriteria, ignoring case and extra spaces.
+
+    A missing column or blank cell means "Same Color Code". So does an unknown
+    value, with a warning.
+    """
+    value = (tx_permit or "").strip()
+    if not value:
+        return AdmitCriteria.SAME_COLOR
+    for criteria in AdmitCriteria:
+        if criteria.value.lower() == value.lower():
+            return criteria
+    logger.warning(
+        "%r has unknown TX Permit %r. Using %r.",
+        channel_name,
+        tx_permit,
+        AdmitCriteria.SAME_COLOR.value,
+    )
+    return AdmitCriteria.SAME_COLOR
+
+
 def DigitalChannels_from_k7abd_csv(digital_others_csv, talkgroups_by_name):
     """
     read a Digital-Others files and yield DigitalChannel
@@ -266,7 +295,7 @@ def DigitalChannels_from_k7abd_csv(digital_others_csv, talkgroups_by_name):
         color_code = r.pop("Color Code")
         power = r.pop("Power")
         tg_name = r.pop("Talk Group")
-        tx_permit = r.pop("TX Permit")
+        admit_criteria = _admit_criteria(r.pop(TX_PERMIT, None), name)
         try:
             talkgroup = Talkgroup.from_contact(
                 talkgroups_by_name[tg_name],
@@ -289,7 +318,7 @@ def DigitalChannels_from_k7abd_csv(digital_others_csv, talkgroups_by_name):
                 color_code=color_code,
                 power=power,
                 talkgroup=talkgroup,
-                admit_criteria=tx_permit,
+                admit_criteria=admit_criteria,
             )
         )
     return zones
@@ -316,12 +345,19 @@ def update_zones_channels(zones_dict, in_zones, log_filename=None, merge=False):
     :param log_filename: used for logging only
     :param merge: append channels to an existing zone of the same name
         instead of adding a renamed copy (e.g. an analog and a digital file
-        contributing to one mixed zone)
+        contributing to one mixed zone), skipping channels it already has
     """
     _log_zones_channels(in_zones, log_filename)
     for zname, zchannels in in_zones.items():
         if merge and zname in zones_dict:
-            zones_dict[zname] = tuple(zones_dict[zname]) + tuple(zchannels)
+            # Channel equality ignores the name, so compare that too
+            merged = list(zones_dict[zname])
+            seen = {(ch.name, ch) for ch in merged}
+            for ch in zchannels:
+                if (ch.name, ch) not in seen:
+                    seen.add((ch.name, ch))
+                    merged.append(ch)
+            zones_dict[zname] = tuple(merged)
             continue
         zones_dict[unique_name(zname, zones_dict)] = zchannels
 

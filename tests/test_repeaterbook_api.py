@@ -7,6 +7,7 @@ import pytest
 
 from dzcb import k7abd
 from dzcb import repeaterbook
+from dzcb.recipe import CodeplugRecipe
 
 
 def rpt(callsign, lat, lon, freq="146.94000", analog="Yes", field="FM Analog"):
@@ -498,3 +499,70 @@ def test_route_zones_keep_export_order(tmp_path, no_rb_env):
     assert not (out / "Analog__Missing.csv").exists()
     # route exports in a subfolder stay out of the proximity pool
     assert list(repeaterbook.iter_export_repeaters(exports)) == []
+
+
+def test_exclusive_zone_needs_center_and_radius(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        repeaterbook, "iter_cached_repeaters", lambda states: iter([rpt("A", 47.6, -122.3)])
+    )
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Exclusive",
+        "Everything,,,,miles,2m,Yes",
+    ]
+    with pytest.raises(repeaterbook.RepeaterbookError, match="Everything.*Lat, Long, Distance"):
+        repeaterbook.zones_to_k7abd(prox, tmp_path, states=["Washington"])
+
+
+def test_pinned_lead_without_city(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        repeaterbook, "iter_cached_repeaters", lambda states: iter([rpt("A", 47.6, -122.3)])
+    )
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm)",
+        "Here,47.6,-122.3,10,miles,2m",
+    ]
+    leads = repeaterbook.load_leads(
+        ["Zone Name,Callsign,Frequency,Input Frequency", "Here,XX1NEW,146.7,146.1"]
+    )
+    repeaterbook.zones_to_k7abd(prox, tmp_path, states=["Washington"], leads=leads)
+    assert read_zone(tmp_path / "Analog__Here.csv") == ["XX1NEW", "A"]
+
+
+def test_lead_bands_skip_non_amateur_frequency():
+    ham = dict(rpt("HAM", 47.6, -122.3), **{"Wide Area": "Yes"})
+    gmrs = dict(rpt("GMRS", 47.6, -122.3, freq="462.550"), **{"Wide Area": "Yes"})
+    bands = repeaterbook._bands("2m")
+    assert repeaterbook.lead_order([gmrs, ham], lead=1, bands=bands) == [ham, gmrs]
+
+
+def test_route_zone_keeps_same_frequency_at_two_sites(tmp_path, no_rb_env):
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    north = export_row("XX1TWO", "146.960000", 48.5, -122.3)
+    south = export_row("XX1TWO", "146.960000", 46.0, -122.9)
+    write_export(exports / "a.csv", north, south)
+    write_export(exports / "b.csv", south)
+    out = tmp_path / "out"
+    out.mkdir()
+    routes = ["Zone Name,Export,Band(2m;1.25m;70cm)", "Hwy,a.csv,2m", "Hwy,b.csv,2m"]
+    repeaterbook.route_zones_to_k7abd(routes, out, exports)
+    assert read_zone(out / "Analog__Hwy.csv") == ["XX1TWO", "XX1TWO"]
+
+
+def test_recipe_routes_find_exports_in_environment(monkeypatch, tmp_path, no_rb_env, caplog):
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    write_export(exports / "hwy.csv", export_row("XX1HWY", "146.960000", 48.5, -122.3))
+    routes = tmp_path / "routes.csv"
+    routes.write_text("Zone Name,Export,Band(2m;1.25m;70cm)\nHwy,hwy.csv,2m\n")
+
+    def build(name):
+        CodeplugRecipe(
+            source_repeaterbook_routes=routes, repeaterbook_states=["WA"]
+        ).generate(tmp_path / name)
+        return tmp_path / name / "cache" / "Analog__Hwy.csv"
+
+    assert not build("without").exists()
+    assert "Skipping RepeaterBook route zones" in caplog.text
+    monkeypatch.setenv(repeaterbook.REPEATERBOOK_EXPORTS_ENV, str(exports))
+    assert read_zone(build("with")) == ["XX1HWY"]

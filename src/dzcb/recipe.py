@@ -490,7 +490,15 @@ class CodeplugRecipe:
             )
 
     def repeaterbook_routes(self):
-        if not self.source_repeaterbook_routes or not self.repeaterbook_exports:
+        if not self.source_repeaterbook_routes:
+            return
+        exports = dzcb.repeaterbook.exports_path(self.repeaterbook_exports)
+        if not exports:
+            logger.warning(
+                "Skipping RepeaterBook route zones: they need website export CSV files "
+                "(repeaterbook_exports or %s)",
+                dzcb.repeaterbook.REPEATERBOOK_EXPORTS_ENV,
+            )
             return
         routes_csv = cache_user_or_default_text(
             "repeaterbook routes csv",
@@ -505,7 +513,7 @@ class CodeplugRecipe:
             try:
                 pool = list(
                     dzcb.repeaterbook.iter_repeaters(
-                        states=self.repeaterbook_states, exports=self.repeaterbook_exports
+                        states=self.repeaterbook_states, exports=exports
                     )
                 )
             except dzcb.repeaterbook.RepeaterbookAuthMissing:
@@ -513,7 +521,7 @@ class CodeplugRecipe:
         dzcb.repeaterbook.route_zones_to_k7abd(
             input_csv=routes_csv.splitlines(),
             output_dir=self.cache_dir,
-            exports_dir=self.repeaterbook_exports,
+            exports_dir=exports,
             states=self.repeaterbook_states,
             name_format=self.repeaterbook_name_format,
             leads=leads,

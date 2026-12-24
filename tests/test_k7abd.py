@@ -5,7 +5,14 @@ from pathlib import Path
 import pytest
 
 from dzcb import farnsworth, k7abd
-from dzcb.model import Timeslot, ContactType, AdmitCriteria
+from dzcb.model import (
+    AdmitCriteria,
+    AnalogChannel,
+    Contact,
+    ContactType,
+    Ordering,
+    Timeslot,
+)
 
 
 def codeplug_from_relative_dir(dname):
@@ -265,3 +272,61 @@ def test_merge_zones_combines_analog_then_digital(tmp_path):
     (zone,) = cp.zones
     assert zone.name == "Hwy"
     assert [ch.name for ch in zone.unique_channels] == ["FM One", "DMR One"]
+
+
+@pytest.mark.parametrize(
+    "header,cell,expected",
+    (
+        ("", "", AdmitCriteria.SAME_COLOR),
+        (",TX Permit", ",", AdmitCriteria.SAME_COLOR),
+        (",TX Permit", ",always ", AdmitCriteria.ALWAYS),
+        (",TX Permit", ",Sometimes", AdmitCriteria.SAME_COLOR),
+    ),
+    ids=("no column", "blank", "case and spaces", "unknown"),
+)
+def test_digital_channels_tx_permit_lenient(header, cell, expected, caplog):
+    csv_lines = [
+        "Zone,Channel Name,Power,RX Freq,TX Freq,Color Code,Talk Group,TimeSlot,Call Type"
+        + header,
+        "Z,One,High,444.1,449.1,1,TG,1,Group Call" + cell,
+    ]
+    zones = k7abd.DigitalChannels_from_k7abd_csv(csv_lines, {"TG": Contact("TG", 3100)})
+    assert [ch.admit_criteria for ch in zones["Z"]] == [expected]
+    assert ("Sometimes" in caplog.text) == ("Sometimes" in cell)
+
+
+def test_merge_zones_adds_shared_channel_once(tmp_path):
+    header = "Zone,Channel Name,Bandwidth,Power,RX Freq,TX Freq,CTCSS Decode,CTCSS Encode\n"
+    one = "Hwy,FM One,25K,High,146.9400,146.3400,Off,103.5\n"
+    # same RF settings as FM One, but another repeater
+    twin = "Hwy,FM Twin,25K,High,146.9400,146.3400,Off,103.5\n"
+    (tmp_path / "Analog__A.csv").write_text(header + one)
+    (tmp_path / "Analog__B.csv").write_text(header + one + twin)
+    (zone,) = k7abd.Codeplug_from_k7abd(tmp_path, merge_zones=True).zones
+    assert [ch.name for ch in zone.channels_a] == ["FM One", "FM Twin"]
+
+
+def test_channel_in_two_zones_is_not_replaced_by_same_rf_twin():
+    def channel(name):
+        return AnalogChannel(name=name, frequency=147.38, offset=0.6, tone_decode="100.0")
+
+    cp = k7abd.Codeplug_from_zone_dicts(
+        {
+            "Near": [channel("Portland")],
+            "Wide": [channel("Portland")],
+            "East": [channel("Spokane")],
+        }
+    )
+
+    def members(codeplug):
+        return {z.name: [ch.name for ch in z.channels_a] for z in codeplug.zones}
+
+    assert members(cp.filter()) == {
+        "Near": ["Portland"],
+        "Wide": ["Portland"],
+        "East": ["Spokane"],
+    }
+    # excluding a channel drops it from every zone that had it
+    assert members(cp.filter(exclude=Ordering(channels=["Portland"]))) == {
+        "East": ["Spokane"]
+    }
