@@ -15,7 +15,15 @@ import logging
 import re
 
 from dzcb.gb3gf import TALKGROUP_LIST_OVERFLOW
-from dzcb.model import AnalogChannel, Bandwidth, ContactType, Power
+from dzcb.model import (
+    AnalogChannel,
+    Bandwidth,
+    ContactType,
+    DigitalChannel,
+    Power,
+    YSFChannel,
+    YSFVoice,
+)
 from dzcb.output.dmrconfig import DmrConfigTemplate
 
 logger = logging.getLogger(__name__)
@@ -262,7 +270,7 @@ def _collect_grouplists(channel_grouplists):
 
 
 def _channel_grouplist(channel, codeplug):
-    if isinstance(channel, AnalogChannel) or not channel.grouplist:
+    if not isinstance(channel, DigitalChannel) or not channel.grouplist:
         return None
     try:
         grouplist = codeplug.lookup(channel.grouplist)
@@ -277,6 +285,47 @@ def _default_talkgroup(channel, grouplist):
         return channel.talkgroup
     talkgroups = grouplist[1] if grouplist else channel.static_talkgroups
     return talkgroups[0] if talkgroups else None
+
+
+def _warn_missing_ysf_callsign(channels, sections):
+    """
+    Opening a file with a YSF channel resets the editor's YSF callsign to the
+    one in the file, and the radio doesn't transmit YSF without one.
+    """
+    if not any(isinstance(ch, YSFChannel) and not ch.rx_only for ch in channels):
+        return
+    if any(
+        re.search(r"\bcallsign:\s*[\"']?[0-9A-Za-z]", line)
+        for line in sections.get("radioFoundry", ())
+    ):
+        return
+    logger.warning(
+        "The codeplug has YSF channels but no YSF callsign, and the radio won't "
+        "transmit on them without one. Set it in a RadioFoundry template, or in "
+        "the Codeplug Editor each time you open this file"
+    )
+
+
+def _ysf_fields(channel):
+    """
+    A YSF channel is a receive only DMR channel, for programs that don't know
+    the mode, with the real settings in RadioFoundry's own block.
+    """
+    return [
+        ("rxOnly", "true"),
+        ("colorCode", 0),
+        ("timeSlot", "TS1"),
+        (
+            "radioFoundry",
+            "{{mode: YSF, transmit: {}, settings: "
+            "{{txDgid: {}, rxDgid: {}, txVw: {}}}}}".format(
+                "false" if channel.rx_only else "true",
+                channel.tx_dgid,
+                channel.rx_dgid,
+                "true" if channel.voice is YSFVoice.VW else "false",
+            ),
+        ),
+    ]
 
 
 def Codeplug_to_radiofoundry_yaml(cp, template=None):
@@ -299,7 +348,7 @@ def Codeplug_to_radiofoundry_yaml(cp, template=None):
     # can still be chosen from the radio's contacts.
     used = set()
     for ch, gl in zip(channels, channel_grouplists):
-        if isinstance(ch, AnalogChannel):
+        if not isinstance(ch, DigitalChannel):
             continue
         used.update(ch.static_talkgroups)
         if ch.talkgroup:
@@ -317,6 +366,7 @@ def Codeplug_to_radiofoundry_yaml(cp, template=None):
     _warn_ambiguous_timeslots(contacts, channel_talkgroups)
 
     sections = _template_sections(template) if template else {}
+    _warn_missing_ysf_callsign(channels, sections)
     lines = [HEADER]
     if "radioIDs" not in sections:
         lines.append(HEADER_NO_ID)
@@ -360,8 +410,11 @@ def Codeplug_to_radiofoundry_yaml(cp, template=None):
             ("rxFrequency", _frequency(ch.frequency)),
             ("txFrequency", _frequency(ch.transmit_frequency)),
             ("power", POWER[ch.power]),
-            ("rxOnly", "true" if ch.rx_only else "false"),
         ]
+        if isinstance(ch, YSFChannel):
+            fields += _ysf_fields(ch)
+        else:
+            fields.append(("rxOnly", "true" if ch.rx_only else "false"))
         if analog:
             narrow = ch.bandwidth is Bandwidth._125
             fields += [
@@ -369,7 +422,7 @@ def Codeplug_to_radiofoundry_yaml(cp, template=None):
                 ("rxTone", _tone(ch.tone_decode, ch)),
                 ("txTone", _tone(ch.tone_encode, ch)),
             ]
-        else:
+        elif isinstance(ch, DigitalChannel):
             talkgroup = _default_talkgroup(ch, gl)
             timeslot = getattr(talkgroup, "timeslot", None) or 1
             fields += [

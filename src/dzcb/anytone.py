@@ -809,6 +809,7 @@ def Codeplug_to_anytone_csv(cp, output_dir, models=None, talkgroup_metadata=None
     """
     if models is None:
         models = tuple(DEFAULT_SUPPORTED_RADIOS)
+    cp = cp.with_channel_types(AnalogChannel, DigitalChannel)
     for model_id in models:
         radio_dir = Path(output_dir) / model_id
         radio_dir.mkdir(parents=True, exist_ok=True)
