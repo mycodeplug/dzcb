@@ -231,12 +231,13 @@ Builds analog zones from the FM repeaters near a location.
 
 **Data provided by [repeaterbook.com](https://www.repeaterbook.com/).**
 
-To set it up (Python 3.11 or newer):
+**`dzcb` can't download from RepeaterBook yet.** Its application is waiting for
+RepeaterBook's approval, and it makes no RepeaterBook requests until then. For now,
+these zones need [website exports](/doc/REPEATERBOOK.md#website-exports).
 
-1. Run `pip install 'dzcb[repeaterbook]'`.
-2. Log in to RepeaterBook and generate a token for **App #114** under
-   [API Applications](https://www.repeaterbook.com/user/api_apps.php).
-3. Set the `REPEATERBOOK` environment variable to the token.
+Once approved, you will need your own RepeaterBook token for the `dzcb` application,
+in the `DZCB_REPEATERBOOK_TOKEN` environment variable. Tokens for other applications
+won't work.
 
 List your zones in a CSV file and pass it to `--repeaterbook-proximity-csv`:
 
@@ -254,15 +255,16 @@ See the [example file](/src/dzcb/data/repeaterbook_proximity_zones.csv).
 Use `--repeaterbook-state` to list the US states to search. The default is
 Washington and Oregon.
 
-Without a token, `dzcb` skips these zones and builds the rest of the codeplug.
-Results are cached for 1 hour.
+Without a token or exports, `dzcb` skips these zones and builds the rest of the codeplug.
+Downloaded results stay in your user cache folder and are reused for 24 hours.
 
-Don't publish codeplugs that contain RepeaterBook data without their written
-permission. Send corrections to RepeaterBook directly.
+**A codeplug with RepeaterBook data is for your own use only.** That includes every file
+in the output folder. You need RepeaterBook's written permission to share it with other
+operators or to publish it, including as a GitHub Actions artifact or release. Don't add
+a RepeaterBook token or exports to a CI workflow. Send corrections to RepeaterBook directly.
 
 [RepeaterBook options](/doc/REPEATERBOOK.md) covers website exports, highway
-zones, zones that don't overlap, choosing which repeaters come first, and using
-your own API application.
+zones, zones that don't overlap, and choosing which repeaters come first.
 
 ### Simplex, GMRS, etc
 

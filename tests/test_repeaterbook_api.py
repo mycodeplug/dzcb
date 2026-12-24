@@ -3,7 +3,8 @@ RepeaterBook authenticated export API, state_id and exclusive proximity zones.
 """
 import json
 import logging
-import sys
+import os
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -49,22 +50,25 @@ def test_state_id_province_explains(province):
         repeaterbook.state_id(province)
 
 
-def test_request_headers(monkeypatch):
+@pytest.fixture
+def approved(monkeypatch):
+    """Act as if RepeaterBook had approved the dzcb application."""
+    monkeypatch.setattr(repeaterbook, "REPEATERBOOK_API_APPROVED", True)
+
+
+def test_request_headers(monkeypatch, approved):
     monkeypatch.setenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, "rbuapp_abc")
-    monkeypatch.setenv(repeaterbook.REPEATERBOOK_UA_ENV, "dzcb-test/1.0 (+https://example.org; a@example.org)")
+    # the User-Agent belongs to the application, so users can't change it
+    monkeypatch.setenv("DZCB_REPEATERBOOK_UA", "other/1.0")
     assert repeaterbook.request_headers() == {
         "X-RB-App-Token": "rbuapp_abc",
-        "User-Agent": "dzcb-test/1.0 (+https://example.org; a@example.org)",
+        "User-Agent": "dzcb/1.0 (https://github.com/mycodeplug/dzcb, kf7hvm@0x26.net)",
     }
 
 
-@pytest.mark.parametrize("missing", ("token", "ua"))
-def test_request_headers_missing(monkeypatch, missing):
-    monkeypatch.setenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, "rbuapp_abc")
-    monkeypatch.setenv(repeaterbook.REPEATERBOOK_UA_ENV, "ua")
-    env = repeaterbook.REPEATERBOOK_TOKEN_ENV if missing == "token" else repeaterbook.REPEATERBOOK_UA_ENV
-    monkeypatch.delenv(env)
-    with pytest.raises(repeaterbook.RepeaterbookAuthMissing):
+def test_request_headers_missing_token(monkeypatch, approved):
+    monkeypatch.delenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, raising=False)
+    with pytest.raises(repeaterbook.RepeaterbookAuthMissing, match="is not set"):
         repeaterbook.request_headers()
 
 
@@ -111,11 +115,8 @@ def test_fetch_json_errors(monkeypatch, response, message):
         repeaterbook.fetch_json("https://x", {})
 
 
-def test_zones_skipped_without_token(monkeypatch, tmp_path):
+def test_zones_skipped_without_token(monkeypatch, tmp_path, approved):
     monkeypatch.delenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, raising=False)
-    monkeypatch.setattr(
-        repeaterbook, "cached_json", lambda url, max_age, headers: repeaterbook.request_headers()
-    )
     prox = [
         "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm)",
         "Here,47.6,-122.3,25,miles,2m",
@@ -210,7 +211,6 @@ def write_export(path, *rows):
 def no_rb_env(monkeypatch):
     for env in (
         repeaterbook.REPEATERBOOK_TOKEN_ENV,
-        repeaterbook.REPEATERBOOK_UA_ENV,
         repeaterbook.REPEATERBOOK_EXPORTS_ENV,
     ):
         monkeypatch.delenv(env, raising=False)
@@ -326,7 +326,7 @@ def test_zones_from_exports(monkeypatch, tmp_path, no_rb_env, caplog):
     assert "Operational Status, Use" in caplog.text
 
 
-def test_token_wins_over_exports(monkeypatch, tmp_path, no_rb_env):
+def test_token_wins_over_exports(monkeypatch, tmp_path, no_rb_env, approved):
     monkeypatch.setenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, "t")
     monkeypatch.setenv(repeaterbook.REPEATERBOOK_EXPORTS_ENV, str(tmp_path))
     monkeypatch.setattr(
@@ -571,12 +571,6 @@ def test_recipe_routes_find_exports_in_environment(monkeypatch, tmp_path, no_rb_
     assert read_zone(build("with")) == ["XX1HWY"]
 
 
-@pytest.fixture(autouse=True)
-def no_package_token(monkeypatch):
-    """Keep a developer's own token from sending requests."""
-    monkeypatch.delenv(repeaterbook.REPEATERBOOK_PACKAGE_TOKEN_ENV, raising=False)
-
-
 PROX_HERE = [
     "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm)",
     "Here,47.6,-122.3,25,miles,2m",
@@ -584,93 +578,80 @@ PROX_HERE = [
 
 
 @pytest.fixture
-def package_requests(monkeypatch, tmp_path, no_rb_env):
-    """Answer the real repeaterbook package's requests; returns those it made."""
-    services = pytest.importorskip("repeaterbook.services")
+def api_requests(monkeypatch, tmp_path, no_rb_env):
+    """Answer API requests with one repeater per state; returns the requests made."""
     calls = []
 
-    async def fake_fetch(url, *, headers, cache_dir, max_cache_age):
-        calls.append((str(url), dict(headers), str(cache_dir), max_cache_age.total_seconds()))
-        results = [rpt("K7{}".format(url.query["state_id"]), 47.6, -122.3)]
-        return {"count": len(results), "results": results}
+    def fake_get(url, headers, allow_redirects, timeout):
+        calls.append((url, headers))
+        return FakeResponse(200, {"results": [rpt("K7{}".format(url[-2:]), 47.6, -122.3)]})
 
-    monkeypatch.setattr(services, "fetch_json", fake_fetch)
+    monkeypatch.setattr(repeaterbook, "REPEATERBOOK_API_DELAY", 0)
+    monkeypatch.setattr(repeaterbook.requests, "get", fake_get)
     monkeypatch.setattr(
         repeaterbook, "appdir", SimpleNamespace(user_cache_dir=str(tmp_path / "cache"))
     )
-    monkeypatch.setenv(repeaterbook.REPEATERBOOK_PACKAGE_TOKEN_ENV, "rbuapp_pkg")
+    monkeypatch.setenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, "rbuapp_own")
     return calls
 
 
-def test_zones_from_package(monkeypatch, tmp_path, package_requests, caplog):
-    # the package wins over both other sources
-    monkeypatch.setenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, "rbuapp_own")
-    monkeypatch.setenv(repeaterbook.REPEATERBOOK_UA_ENV, "own/1.0")
+def test_no_requests_until_approved(monkeypatch, tmp_path, api_requests, caplog):
+    assert repeaterbook.REPEATERBOOK_API_APPROVED is False
+    # the repeaterbook package's variable means nothing to dzcb
+    monkeypatch.setenv("REPEATERBOOK", "rbuapp_pkg")
     out = tmp_path / "out"
     out.mkdir()
-    with caplog.at_level(logging.INFO):
-        assert (
-            repeaterbook.zones_to_k7abd(
-                PROX_HERE, out, states=["Washington", "OR"], exports=tmp_path
-            )
-            == 1
-        )
-    zone = (out / "Analog__Here.csv").read_text()
-    assert "K753" in zone and "K741" in zone
-    assert [url.partition("?")[2] for url, *_ in package_requests] == ["state_id=53", "state_id=41"]
-    for _, headers, cache_dir, max_age in package_requests:
-        assert headers["X-RB-App-Token"] == "rbuapp_pkg"
-        # the identity RepeaterBook approved, which the token belongs to
-        assert headers["User-Agent"].startswith("RepeaterBook Python Client/")
-        assert cache_dir.startswith(str(tmp_path / "cache"))
-        assert max_age == repeaterbook.REPEATERBOOK_CACHE_MAX_AGE
-    assert "Data provided by repeaterbook.com" in caplog.text
+    assert repeaterbook.zones_to_k7abd(PROX_HERE, out, states=["WA"]) == 0
+    assert "disabled until RepeaterBook approves dzcb" in caplog.text
     assert "rbuapp" not in caplog.text
 
-
-def test_package_rate_limit_and_errors(monkeypatch, package_requests):
-    exceptions = pytest.importorskip("repeaterbook.exceptions")
-    client = repeaterbook.package_client("t")
-    sleeps = []
-    monkeypatch.setattr(repeaterbook.time, "sleep", sleeps.append)
-    responses = []
-
-    async def export_json(self, url):
-        response = responses.pop(0)
-        if isinstance(response, Exception):
-            raise response
-        return response
-
-    monkeypatch.setattr(type(client), "export_json", export_json)
-    limited = exceptions.RepeaterBookRateLimitError("slow down", retry_after=7)
-    responses[:] = [limited, {"results": []}]
-    assert repeaterbook.fetch_package_json(client, "url") == {"results": []}
-    assert sleeps == [7]
-    responses[:] = [limited] * 3
-    with pytest.raises(repeaterbook.RepeaterbookError, match="exhausted"):
-        repeaterbook.fetch_package_json(client, "url")
-    responses[:] = [exceptions.RepeaterBookUnauthorizedError("Unknown app token")]
-    with pytest.raises(repeaterbook.RepeaterbookError, match="Unknown app token"):
-        repeaterbook.fetch_package_json(client, "url")
+    # a token doesn't get in the way of website exports
+    write_export(tmp_path / "a.csv", export_row("W7AAA", "146.94", 47.6, -122.3))
+    assert repeaterbook.zones_to_k7abd(PROX_HERE, out, states=["WA"], exports=tmp_path) == 1
+    assert read_zone(out / "Analog__Here.csv") == ["W7AAA"]
+    assert api_requests == []
 
 
-def test_package_not_installed(monkeypatch, tmp_path, no_rb_env, caplog):
-    """without the package, say how to install it and use the next source"""
-    monkeypatch.setitem(sys.modules, "repeaterbook.services", None)
-    monkeypatch.setenv(repeaterbook.REPEATERBOOK_PACKAGE_TOKEN_ENV, "rbuapp_pkg")
-    assert repeaterbook.zones_to_k7abd(PROX_HERE, tmp_path, states=["WA"]) == 0
-    assert "dzcb[repeaterbook]" in caplog.text
-    assert "Data provided by" not in caplog.text
+def test_api_results_reused_for_24_hours(tmp_path, api_requests, approved, caplog):
+    out = tmp_path / "out"
+    out.mkdir()
 
-    exports = tmp_path / "exports"
-    exports.mkdir()
-    write_export(exports / "a.csv", export_row("W7AAA", "146.94", 47.6, -122.3))
-    with caplog.at_level(logging.INFO):
-        assert (
-            repeaterbook.zones_to_k7abd(PROX_HERE, tmp_path, states=["WA"], exports=exports)
-            == 1
-        )
-    assert "Data provided by repeaterbook.com" in caplog.text
+    def build():
+        assert repeaterbook.zones_to_k7abd(PROX_HERE, out, states=["Washington", "OR"]) == 1
+        assert read_zone(out / "Analog__Here.csv") == ["K753", "K741"]
+
+    build()
+    assert [url for url, _ in api_requests] == [
+        "https://www.repeaterbook.com/api/export.php?state_id=53",
+        "https://www.repeaterbook.com/api/export.php?state_id=41",
+    ]
+    assert "for your own use only" in caplog.text
+    cached = sorted((tmp_path / "cache").iterdir())
+    assert len(cached) == 2
+    if os.name == "posix":
+        assert all(path.stat().st_mode & 0o077 == 0 for path in cached)
+
+    def age(path, hours):
+        then = time.time() - hours * 3600
+        os.utime(path, (then, then))
+
+    for path in cached:
+        age(path, 23.9)
+    build()
+    assert len(api_requests) == 2
+    age(cached[0], 24.1)
+    build()
+    assert len(api_requests) == 3
+
+
+def test_expired_results_are_deleted(tmp_path):
+    old, new, other = (tmp_path / n for n in ("repeaters_a.json", "repeaters_b.json", "x.json"))
+    for path in (old, new, other):
+        path.write_text("{}")
+    os.utime(old, (0, 0))
+    os.utime(other, (0, 0))
+    repeaterbook.remove_expired(tmp_path, 3600)
+    assert sorted(tmp_path.iterdir()) == [new, other]
 
 
 def test_route_zones_log_attribution(tmp_path, no_rb_env, caplog):
