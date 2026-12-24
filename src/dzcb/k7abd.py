@@ -79,7 +79,10 @@ ANALOG_CSV_FIELDS = [
 
 def Talkgroups_map_from_csv(talkgroups_csv):
     talkgroups_by_name = {}
-    for tg_name, tg_id in csv.reader(talkgroups_csv):
+    for row in csv.reader(talkgroups_csv):
+        if not any(cell.strip() for cell in row):
+            continue  # blank line
+        tg_name, tg_id = row[:2]
         ct_type = ContactType.GROUP
         if tg_id.endswith(("P", "p")):
             tg_id = tg_id[:-1]
@@ -105,10 +108,22 @@ def Codeplug_from_zone_dicts(zone_dicts):
     scanlists = list()
     zones = list()
 
+    grouplist_contacts = {}
+
     def update_static_talkgroups(ch):
         contacts.update(ch.static_talkgroups)
+        name = "{} TGS".format(ch.code or ch.name[:5])
+        members = tuple(ch.static_talkgroups)
+        # Outputs refer to a group list by name, so two repeaters with
+        # different talkgroups can't share one
+        if grouplist_contacts.get(name, members) != members:
+            name = unique_name(
+                name,
+                {n for n, m in grouplist_contacts.items() if m != members},
+            )
+        grouplist_contacts[name] = members
         grouplist = GroupList(
-            name="{} TGS".format(ch.code or ch.name[:5]),
+            name=name,
             contacts=ch.static_talkgroups,
         )
         grouplists.append(grouplist)
@@ -332,7 +347,12 @@ def DigitalChannels_from_k7abd_csv(digital_others_csv, talkgroups_by_name):
     csvr = csv.DictReader(digital_others_csv)
     for r in csvr:
         _ = r.pop("Comment", None)
-        zname, found, code = r.pop("Zone Name", r.pop("Zone")).partition(";")
+        zname = r.pop("Zone Name", None)
+        if zname is None:
+            zname = r.pop("Zone")
+        else:
+            r.pop("Zone", None)
+        zname, found, code = zname.partition(";")
         name = r.pop("Channel Name")
         frequency = float(r.pop("RX Freq"))
         offset = float(r.pop("TX Freq")) - frequency
