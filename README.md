@@ -228,6 +228,9 @@ and cleaned up a bit in [`dzcb.seattledmr`](./src/dzcb/seattledmr.py)
 Download live analog Repeaterbook data within distance of point of
 interest.
 
+**Data provided by [repeaterbook.com](https://www.repeaterbook.com/).** `dzcb` also
+logs this whenever it uses their data.
+
 `--repeaterbook-proximity-csv` references a csv file with the fields:
 
 * Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Use,Operational Status,etc
@@ -245,17 +248,29 @@ exports, give the code used in the export's State column (e.g. `BC`). Including 
 states will increase the time required to generate the codeplug.
 
 RepeaterBook's export API only answers approved applications (since
-2026-03-31). Request access at
-<https://www.repeaterbook.com/api/token_request.php>, then set:
+2026-03-31), and `dzcb` isn't one yet. The unofficial
+[`repeaterbook`](https://pypi.org/project/repeaterbook/) package is, so `dzcb`
+can fetch the data with it (Python 3.11 or newer):
+
+1. Install it along with `dzcb`: `pip install 'dzcb[repeaterbook]'`
+2. Log in to RepeaterBook, open
+   [API Applications](https://www.repeaterbook.com/user/api_apps.php), find
+   **App #114** (RepeaterBook Python Client) and generate a token.
+3. Set the `REPEATERBOOK` environment variable to that token.
+
+If you have your own approved application, `dzcb` can make the requests itself.
+Request access at <https://www.repeaterbook.com/api/token_request.php>, then set:
 
 * `DZCB_REPEATERBOOK_TOKEN`: your personal token, sent as `X-RB-App-Token`
 * `DZCB_REPEATERBOOK_UA`: the User-Agent RepeaterBook approved for your application
 
-Without them, proximity zones are skipped with a warning and the rest of the
+If `REPEATERBOOK` is also set, the package is used instead.
+
+Without a token, proximity zones are skipped with a warning and the rest of the
 codeplug still builds. RepeaterBook data may not be redistributed without their
 written permission, so don't publish codeplugs that contain it.
 
-Without a token, dzcb can read RepeaterBook's website exports instead. Run a
+dzcb can also read RepeaterBook's website exports, without a token. Run a
 proximity search on repeaterbook.com while logged in, export the results with
 **Custom CSV** (offered to RepeaterBook subscribers), and include at least
 Callsign, Frequency, Input Frequency, PL Tone, TSQ Tone, City, Landmark, State,
@@ -274,8 +289,8 @@ RepeaterBook allows exports for the member's own non-commercial use only. A
 token takes precedence when both are set.
 
 States are queried one at a time by FIPS `state_id`, with a 30 second delay
-between requests. Responses are cached in a user and platform-specific cache
-directory for 1 hour, in line with RepeaterBook's retention terms. HTTP 429
+between requests when `dzcb` makes them itself. Responses are cached in a user
+and platform-specific cache directory for 1 hour, in line with RepeaterBook's retention terms. HTTP 429
 responses are retried after `Retry-After`.
 
 The optional `Exclusive` column keeps zones from overlapping: each repeater

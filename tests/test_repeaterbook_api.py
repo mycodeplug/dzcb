@@ -2,6 +2,9 @@
 RepeaterBook authenticated export API, state_id and exclusive proximity zones.
 """
 import json
+import logging
+import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -566,3 +569,113 @@ def test_recipe_routes_find_exports_in_environment(monkeypatch, tmp_path, no_rb_
     assert "Skipping RepeaterBook route zones" in caplog.text
     monkeypatch.setenv(repeaterbook.REPEATERBOOK_EXPORTS_ENV, str(exports))
     assert read_zone(build("with")) == ["XX1HWY"]
+
+
+@pytest.fixture(autouse=True)
+def no_package_token(monkeypatch):
+    """Keep a developer's own token from sending requests."""
+    monkeypatch.delenv(repeaterbook.REPEATERBOOK_PACKAGE_TOKEN_ENV, raising=False)
+
+
+PROX_HERE = [
+    "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm)",
+    "Here,47.6,-122.3,25,miles,2m",
+]
+
+
+@pytest.fixture
+def package_requests(monkeypatch, tmp_path, no_rb_env):
+    """Answer the real repeaterbook package's requests; returns those it made."""
+    services = pytest.importorskip("repeaterbook.services")
+    calls = []
+
+    async def fake_fetch(url, *, headers, cache_dir, max_cache_age):
+        calls.append((str(url), dict(headers), str(cache_dir), max_cache_age.total_seconds()))
+        results = [rpt("K7{}".format(url.query["state_id"]), 47.6, -122.3)]
+        return {"count": len(results), "results": results}
+
+    monkeypatch.setattr(services, "fetch_json", fake_fetch)
+    monkeypatch.setattr(
+        repeaterbook, "appdir", SimpleNamespace(user_cache_dir=str(tmp_path / "cache"))
+    )
+    monkeypatch.setenv(repeaterbook.REPEATERBOOK_PACKAGE_TOKEN_ENV, "rbuapp_pkg")
+    return calls
+
+
+def test_zones_from_package(monkeypatch, tmp_path, package_requests, caplog):
+    # the package wins over both other sources
+    monkeypatch.setenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, "rbuapp_own")
+    monkeypatch.setenv(repeaterbook.REPEATERBOOK_UA_ENV, "own/1.0")
+    out = tmp_path / "out"
+    out.mkdir()
+    with caplog.at_level(logging.INFO):
+        assert (
+            repeaterbook.zones_to_k7abd(
+                PROX_HERE, out, states=["Washington", "OR"], exports=tmp_path
+            )
+            == 1
+        )
+    zone = (out / "Analog__Here.csv").read_text()
+    assert "K753" in zone and "K741" in zone
+    assert [url.partition("?")[2] for url, *_ in package_requests] == ["state_id=53", "state_id=41"]
+    for _, headers, cache_dir, max_age in package_requests:
+        assert headers["X-RB-App-Token"] == "rbuapp_pkg"
+        # the identity RepeaterBook approved, which the token belongs to
+        assert headers["User-Agent"].startswith("RepeaterBook Python Client/")
+        assert cache_dir.startswith(str(tmp_path / "cache"))
+        assert max_age == repeaterbook.REPEATERBOOK_CACHE_MAX_AGE
+    assert "Data provided by repeaterbook.com" in caplog.text
+    assert "rbuapp" not in caplog.text
+
+
+def test_package_rate_limit_and_errors(monkeypatch, package_requests):
+    exceptions = pytest.importorskip("repeaterbook.exceptions")
+    client = repeaterbook.package_client("t")
+    sleeps = []
+    monkeypatch.setattr(repeaterbook.time, "sleep", sleeps.append)
+    responses = []
+
+    async def export_json(self, url):
+        response = responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    monkeypatch.setattr(type(client), "export_json", export_json)
+    limited = exceptions.RepeaterBookRateLimitError("slow down", retry_after=7)
+    responses[:] = [limited, {"results": []}]
+    assert repeaterbook.fetch_package_json(client, "url") == {"results": []}
+    assert sleeps == [7]
+    responses[:] = [limited] * 3
+    with pytest.raises(repeaterbook.RepeaterbookError, match="exhausted"):
+        repeaterbook.fetch_package_json(client, "url")
+    responses[:] = [exceptions.RepeaterBookUnauthorizedError("Unknown app token")]
+    with pytest.raises(repeaterbook.RepeaterbookError, match="Unknown app token"):
+        repeaterbook.fetch_package_json(client, "url")
+
+
+def test_package_not_installed(monkeypatch, tmp_path, no_rb_env, caplog):
+    """without the package, say how to install it and use the next source"""
+    monkeypatch.setitem(sys.modules, "repeaterbook.services", None)
+    monkeypatch.setenv(repeaterbook.REPEATERBOOK_PACKAGE_TOKEN_ENV, "rbuapp_pkg")
+    assert repeaterbook.zones_to_k7abd(PROX_HERE, tmp_path, states=["WA"]) == 0
+    assert "dzcb[repeaterbook]" in caplog.text
+    assert "Data provided by" not in caplog.text
+
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    write_export(exports / "a.csv", export_row("W7AAA", "146.94", 47.6, -122.3))
+    with caplog.at_level(logging.INFO):
+        assert (
+            repeaterbook.zones_to_k7abd(PROX_HERE, tmp_path, states=["WA"], exports=exports)
+            == 1
+        )
+    assert "Data provided by repeaterbook.com" in caplog.text
+
+
+def test_route_zones_log_attribution(tmp_path, no_rb_env, caplog):
+    write_export(tmp_path / "i5.csv", export_row("W7AAA", "146.94", 47.6, -122.3))
+    routes = ["Zone Name,Export,Band(2m;1.25m;70cm)", "I-5,i5.csv,"]
+    with caplog.at_level(logging.INFO):
+        assert repeaterbook.route_zones_to_k7abd(routes, tmp_path, tmp_path) == 1
+    assert "Data provided by repeaterbook.com" in caplog.text
