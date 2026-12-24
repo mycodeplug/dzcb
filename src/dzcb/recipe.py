@@ -225,6 +225,8 @@ class CodeplugRecipe:
         proximity search. Minimize this set to reduce generation time.
     :param repeaterbook_name_format: optional. format string for converting repeaterbook API dict to
         name in the k7abd output file.
+    :param repeaterbook_exports: optional. Path to a RepeaterBook website "Custom CSV" export, or a
+        folder of them, used for proximity zones when no API token is set.
 
     Note: source_k7abd and source_repeaterbook_proximity also accept a sequence of string
     (CSV with newlines)
@@ -311,6 +313,9 @@ class CodeplugRecipe:
     repeaterbook_states = attr.ib(default=dzcb.repeaterbook.REPEATERBOOK_DEFAULT_STATES)
     repeaterbook_name_format = attr.ib(
         default=dzcb.repeaterbook.REPEATERBOOK_DEFAULT_NAME_FORMAT
+    )
+    repeaterbook_exports = attr.ib(
+        default=None, validator=optional_str_or_Path, converter=maybe_path
     )
 
     # these are used during generation and cannot be initialized
@@ -444,6 +449,7 @@ class CodeplugRecipe:
                 output_dir=self.cache_dir,
                 states=self.repeaterbook_states,
                 name_format=self.repeaterbook_name_format,
+                exports=self.repeaterbook_exports,
             )
 
     def pnwdigital(self):
