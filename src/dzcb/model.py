@@ -224,6 +224,10 @@ class Channel:
     # dedupe_key is used to force unique channels,
     # even when the short name would overlap
     _dedup_key = attr.ib(default=0, repr=False)
+    # identity that survives attr.evolve (renames), so containers keep
+    # pointing at this channel rather than another one with identical RF
+    # settings but a different name
+    _uid = attr.ib(factory=uuid.uuid4, eq=False, repr=False)
 
     def scanlist_name(self, codeplug):
         if self.scanlist:
@@ -387,16 +391,21 @@ class ScanList:
         return cls(name=name, channels=sl_channels)
 
     @classmethod
-    def prune_missing_channels(cls, scanlists, channels):
+    def prune_missing_channels(cls, scanlists, channels, removed=None):
         """
         Return a sequence of new ScanList objects containing only channels in `channels`
+
+        :param removed: identities of channels deliberately removed; see _channel_resolver
         """
-        channels = {ch: ch for ch in channels}
+        resolve = _channel_resolver(channels, removed)
         return [
             sl
             for sl in [
                 attr.evolve(
-                    sl, channels=[channels[ch] for ch in sl.channels if ch in channels]
+                    sl,
+                    channels=[
+                        r for r in (resolve(ch) for ch in sl.channels) if r is not None
+                    ],
                 )
                 for sl in scanlists
             ]
@@ -427,22 +436,24 @@ class Zone:
     )
 
     @classmethod
-    def prune_missing_channels(cls, zones, channels):
+    def prune_missing_channels(cls, zones, channels, removed=None):
         """
         Return a sequence of new Zone objects containing only channels in `channels`
+
+        :param removed: identities of channels deliberately removed; see _channel_resolver
         """
 
-        channels = {ch: ch for ch in channels}
+        resolve = _channel_resolver(channels, removed)
         return [
             zn
             for zn in [
                 attr.evolve(
                     zn,
                     channels_a=tuple(
-                        channels[ch] for ch in zn.channels_a if ch in channels
+                        r for r in (resolve(ch) for ch in zn.channels_a) if r is not None
                     ),
                     channels_b=tuple(
-                        channels[ch] for ch in zn.channels_b if ch in channels
+                        r for r in (resolve(ch) for ch in zn.channels_b) if r is not None
                     ),
                 )
                 for zn in zones
@@ -524,6 +535,37 @@ class Replacements(Ordering):
         for obj, find_pats in f_r_map["pattern"].items():
             f_r_tuples[obj] = tuple(zip(find_pats, f_r_map["repl"][obj]))
         return cls(**f_r_tuples)
+
+
+def _channel_resolver(channels, removed=None):
+    """
+    Return a function mapping a container's channel reference to the matching
+    channel in `channels`, or None.
+
+    Channel equality ignores the name, so two repeaters with identical RF
+    settings in different zones compare equal. Match on identity first so each
+    zone keeps its own channel. The identity is (_uid, channel), not _uid alone,
+    because one K7ABD Digital-Repeaters row is evolved into a channel per
+    talkgroup, and those share a _uid.
+
+    Then fall back to equality. k7abd.Codeplug_from_zone_dicts relies on it:
+    when the same channel (same RF and short name) appears in several zones,
+    Codeplug.channels keeps one copy and the other zones hold equal copies with
+    their own _uid. The fallback is skipped for references whose _uid is in
+    `removed` (channels a filter excluded), so an excluded channel isn't
+    replaced by another repeater with identical RF settings.
+    """
+    by_identity = {(ch._uid, ch): ch for ch in channels}
+    by_eq = {ch: ch for ch in channels}
+    removed = removed or frozenset()
+
+    def resolve(ch):
+        hit = by_identity.get((ch._uid, ch))
+        if hit is not None or ch._uid in removed:
+            return hit
+        return by_eq.get(ch)
+
+    return resolve
 
 
 class DuplicateDmrID(Warning):
@@ -804,10 +846,13 @@ class Codeplug:
         cp["grouplists"] = GroupList.prune_missing_contacts(
             cp["grouplists"], cp["contacts"]
         )
+        # channels this filter removed (exclude, include, ranges, missing
+        # talkgroups) must not be replaced by an equal channel in containers
+        removed = {ch._uid for ch in self.channels} - {ch._uid for ch in cp["channels"]}
         cp["scanlists"] = ScanList.prune_missing_channels(
-            cp["scanlists"], cp["channels"]
+            cp["scanlists"], cp["channels"], removed
         )
-        cp["zones"] = Zone.prune_missing_channels(cp["zones"], cp["channels"])
+        cp["zones"] = Zone.prune_missing_channels(cp["zones"], cp["channels"], removed)
 
         return attr.evolve(self, **cp)
 
