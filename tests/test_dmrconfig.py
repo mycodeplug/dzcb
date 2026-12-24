@@ -128,3 +128,14 @@ def test_dmrconfig_admit_criteria(all_admit_criteria_codeplug):
     dmrconfig_cp = dzcb.output.dmrconfig.Dmrconfig_Codeplug.from_codeplug(
         codeplug=exp_cp,
     )
+
+
+@pytest.mark.parametrize("flag, expect_docs", [("-", False), ("+", True), (None, True)])
+def test_dmrconfig_include_docs(complex_codeplug, flag, expect_docs):
+    template = "# Radio: TYT MD-UV380\n"
+    if flag:
+        template += "# !dzcb.include_docs: {}\n".format(flag)
+    conf = dzcb.output.dmrconfig.Dmrconfig_Codeplug.from_codeplug(
+        complex_codeplug.expand_static_talkgroups(), template=template + "\nID: 1234\n"
+    ).render_template()
+    assert ("# Table of analog channels" in conf) is expect_docs
