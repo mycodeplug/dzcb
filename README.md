@@ -225,130 +225,42 @@ and cleaned up a bit in [`dzcb.seattledmr`](./src/dzcb/seattledmr.py)
 
 ### Repeaterbook Proximity
 
-Download live analog Repeaterbook data within distance of point of
-interest.
+Builds analog zones from the repeaters near a location.
 
-**Data provided by [repeaterbook.com](https://www.repeaterbook.com/).** `dzcb` also
-logs this whenever it uses their data.
+**Data provided by [repeaterbook.com](https://www.repeaterbook.com/).**
 
-`--repeaterbook-proximity-csv` references a csv file with the fields:
+To set it up (Python 3.11 or newer):
 
-* Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Use,Operational Status,etc
+1. Run `pip install 'dzcb[repeaterbook]'`.
+2. Log in to RepeaterBook and generate a token for **App #114** under
+   [API Applications](https://www.repeaterbook.com/user/api_apps.php).
+3. Set the `REPEATERBOOK` environment variable to the token.
 
-See example: [`src/dzcb/data/repeaterbook_proximity_zones.csv`](/src/dzcb/data/repeaterbook_proximity_zones.csv)
-
-The fields after Band are optional and correspond directly to the field names
-and values in the [Repeaterbook API](https://www.repeaterbook.com/wiki/doku.php?id=api)
-(see examples).
-
-`--repeaterbook-state` is a space-separated list of US states or territories
-(name, postal code or FIPS number) that should be included in the proximity
-search. Canadian provinces aren't served by the state_id API; with website
-exports, give the code used in the export's State column (e.g. `BC`). Including more
-states will increase the time required to generate the codeplug.
-
-RepeaterBook's export API only answers approved applications (since
-2026-03-31), and `dzcb` isn't one yet. The unofficial
-[`repeaterbook`](https://pypi.org/project/repeaterbook/) package is, so `dzcb`
-can fetch the data with it (Python 3.11 or newer):
-
-1. Install it along with `dzcb`: `pip install 'dzcb[repeaterbook]'`
-2. Log in to RepeaterBook, open
-   [API Applications](https://www.repeaterbook.com/user/api_apps.php), find
-   **App #114** (RepeaterBook Python Client) and generate a token.
-3. Set the `REPEATERBOOK` environment variable to that token.
-
-If you have your own approved application, `dzcb` can make the requests itself.
-Request access at <https://www.repeaterbook.com/api/token_request.php>, then set:
-
-* `DZCB_REPEATERBOOK_TOKEN`: your personal token, sent as `X-RB-App-Token`
-* `DZCB_REPEATERBOOK_UA`: the User-Agent RepeaterBook approved for your application
-
-If `REPEATERBOOK` is also set, the package is used instead.
-
-Without a token, proximity zones are skipped with a warning and the rest of the
-codeplug still builds. RepeaterBook data may not be redistributed without their
-written permission, so don't publish codeplugs that contain it.
-
-dzcb can also read RepeaterBook's website exports, without a token. Run a
-proximity search on repeaterbook.com while logged in, export the results with
-**Custom CSV** (offered to RepeaterBook subscribers), and include at least
-Callsign, Frequency, Input Frequency, PL Tone, TSQ Tone, City, Landmark, State,
-Latitude, Longitude and FM (analog). Then point dzcb at one export file, or a
-folder of `*.csv` exports, with the recipe's `repeaterbook_exports`,
-`--repeaterbook-exports`, or `DZCB_REPEATERBOOK_EXPORTS`. A missing or empty
-folder skips proximity zones, like a missing token, so a git-ignored exports
-folder can sit beside your other inputs.
-
-Rows are merged across files by callsign, output frequency and site, so overlapping
-searches are fine; rows outside `--repeaterbook-state` are dropped. Exports
-without Latitude/Longitude (CHIRP, TravelPlus, the Anytone CPS export) are
-refused, because proximity zones need coordinates. Custom CSV has no Use or
-Operational Status column, so those prox criteria are skipped with a warning.
-RepeaterBook allows exports for the member's own non-commercial use only. A
-token takes precedence when both are set.
-
-States are queried one at a time by FIPS `state_id`, with a 30 second delay
-between requests when `dzcb` makes them itself. Responses are cached in a user
-and platform-specific cache directory for 1 hour, in line with RepeaterBook's retention terms. HTTP 429
-responses are retried after `Retry-After`.
-
-The optional `Exclusive` column keeps zones from overlapping: each repeater
-goes only to the nearest `Exclusive=Yes` zone whose radius, bands and other
-criteria accept it. An exclusive zone needs Lat, Long and Distance. Zones
-without the column still get every repeater in range.
-
-The optional `Analog` column matches either `Analog Capable` or `FM Analog`,
-whichever the API returns. An empty criteria cell matches anything.
-
-The optional `Lead` column puts that many repeaters at the front of the zone,
-ahead of the distance order, so the first channels are the ones most likely to
-be heard (for example in the middle of the night):
-
-* Pinned leads first: `--repeaterbook-leads-csv` (recipe: `repeaterbook_leads`)
-  has the columns `Zone Name`, `Callsign` and `Frequency`. A pinned repeater
-  goes first even if it isn't in the zone (it's taken from the rest of the
-  RepeaterBook data), and optional `Input Frequency`, `PL Tone`, `TSQ Tone`,
-  `City` and `Landmark` columns define one that isn't in RepeaterBook at all.
-  Pins work in route zones too.
-* Then the highest-scoring repeaters, up to `Lead` in total. The score adds
-  Wide Area 3, linked to AllStar/EchoLink/IRLP/WIRES 3, and ARES, RACES,
-  SKYWARN, CANWARN and Emergency Power 1 each, using whichever fields the data
-  has, then subtracts 1 point per 10 miles from the zone center. Repeaters with
-  no flags are never promoted, only one repeater per callsign and site is
-  chosen, and an optional `Lead Bands` column (e.g. `2m;70cm`) limits the
-  bands a scored lead may be on.
-
-RepeaterBook has no measure of how busy a repeater is, so pin the ones local
-hams know are monitored.
-
-#### Route zones
-
-`--repeaterbook-routes-csv` (recipe: `source_repeaterbook_routes`) builds one
-zone per RepeaterBook website highway or route export, keeping the export's
-order, which is the direction of travel. Its columns are `Zone Name`, `Export`
-(a file name relative to the exports folder), the band column and optional
-criteria such as `Analog`. Several rows may share a zone name, e.g. one
-highway export per state (RepeaterBook exports highways one state at a time);
-their exports are joined in row order without duplicates. Keep route exports in a subfolder (e.g.
-`routes/`) so they stay out of the proximity pool. Route zones need website
-exports; the API has no route search.
-
-Please respect their servers and submit changes requests to repeaterbook
-directly.
-
-See [`dzcb.repeaterbook`](./src/dzcb/repeaterbook.py).
-
-#### Example Format
+List your zones in a CSV file and pass it to `--repeaterbook-proximity-csv`:
 
 ```
 Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Use,Operational Status
 Longview WA 35mi,46.13819885,-122.93800354,35,miles,2m;70cm,OPEN,On-air
-Longview WA VHF 35mi,46.13819885,-122.93800354,35,miles,2m,open,On-air
-Longview WA UHF 35mi,46.13819885,-122.93800354,35,miles,70cm,OPEN,On-Air
 ```
 
-(it's easy to search on repeaterbook and copy the info from the URL!)
+A RepeaterBook search URL has the coordinates to copy.
+
+Columns after the band are optional filters, named after
+[RepeaterBook API](https://www.repeaterbook.com/wiki/doku.php?id=api) fields.
+See the [example file](/src/dzcb/data/repeaterbook_proximity_zones.csv).
+
+Use `--repeaterbook-state` to list the US states to search. The default is
+Washington and Oregon.
+
+Without a token, `dzcb` skips these zones and builds the rest of the codeplug.
+Results are cached for 1 hour.
+
+Don't publish codeplugs that contain RepeaterBook data without their written
+permission. Send corrections to RepeaterBook directly.
+
+[RepeaterBook options](/doc/REPEATERBOOK.md) covers website exports, highway
+zones, zones that don't overlap, choosing which repeaters come first, and using
+your own API application.
 
 ### Simplex, GMRS, etc
 
