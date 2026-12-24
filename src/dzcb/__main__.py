@@ -157,6 +157,12 @@ if __name__ == "__main__":
              "for the given radio types. If no radios are provided, "
              "use default: ({})".format(" ".join(dzcb.gb3gf.DEFAULT_SUPPORTED_RADIOS)),
     )
+    parser.add_argument(
+        "--radiofoundry",
+        action="store_true",
+        help="Generate a YAML codeplug for the RadioFoundry Codeplug Editor in the "
+             "'radiofoundry' subdir",
+    )
     parser.add_argument("outdir", help="Write codeplug files to this directory")
     args = parser.parse_args()
 
@@ -181,4 +187,5 @@ if __name__ == "__main__":
         output_dmrconfig=is_specified(args.dmrconfig_template),
         output_farnsworth=is_specified(args.farnsworth_template_json),
         output_gb3gf=is_specified(args.gb3gf),
+        output_radiofoundry=args.radiofoundry,
     ).generate(output_dir=args.outdir)

@@ -26,5 +26,6 @@ CodeplugRecipe(
     output_anytone=True,
     output_dmrconfig=True,
     output_farnsworth=True,
-    output_gb3gf=True
+    output_gb3gf=True,
+    output_radiofoundry=True,
 ).generate(output / cp_dir.name)

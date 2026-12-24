@@ -1,0 +1,334 @@
+import logging
+
+import pytest
+
+from dzcb.model import (
+    AnalogChannel,
+    Bandwidth,
+    Codeplug,
+    ContactType,
+    DigitalChannel,
+    GroupList,
+    Ordering,
+    Power,
+    ScanList,
+    Talkgroup,
+    Zone,
+)
+from dzcb.output.radiofoundry import (
+    GROUPLISTS_MAX,
+    ZONES_MAX,
+    Codeplug_to_radiofoundry_yaml,
+)
+import dzcb.tone
+
+
+def section(text, name):
+    """The lines of one top-level key, without the key itself"""
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith(name + ":"))
+    out = []
+    for line in lines[start + 1 :]:
+        if not line.startswith(" "):
+            break
+        out.append(line)
+    return out
+
+
+def channel_dicts(text):
+    """The channels as dicts of the text after each key"""
+    channels = []
+    for line in section(text, "channels"):
+        if line.startswith("  - "):
+            channels.append({"type": line[4:].rstrip(":")})
+        else:
+            key, _, value = line.strip().partition(": ")
+            channels[-1][key] = value
+    return channels
+
+
+def repeater(name, talkgroups, frequency=440.0, **kwargs):
+    grouplist = GroupList(name="{} TGS".format(name), contacts=talkgroups)
+    channel = DigitalChannel(
+        name=name,
+        frequency=frequency,
+        offset=5.0,
+        static_talkgroups=list(talkgroups),
+        grouplist=grouplist,
+        **kwargs,
+    )
+    return channel, grouplist
+
+
+def codeplug(channels, grouplists=(), zones=None, scanlists=()):
+    contacts = {}
+    for ch in channels:
+        if isinstance(ch, DigitalChannel):
+            for tg in ch.static_talkgroups + ([ch.talkgroup] if ch.talkgroup else []):
+                contacts.setdefault(tg, tg)
+    if zones is None:
+        zones = [Zone("All", channels, channels)]
+    return Codeplug(
+        contacts=list(contacts),
+        channels=channels,
+        grouplists=grouplists,
+        scanlists=scanlists,
+        zones=zones,
+    )
+
+
+def talkgroups(count, start=1000):
+    return tuple(Talkgroup("TG{}".format(n), n) for n in range(start, start + count))
+
+
+def test_repeater_is_one_channel():
+    tgs = (Talkgroup("Local", 2, timeslot=2), Talkgroup("Wide", 1, timeslot=1))
+    channel, grouplist = repeater("Hill", tgs, color_code="7", power="Low")
+    text = Codeplug_to_radiofoundry_yaml(codeplug([channel], [grouplist]))
+    assert section(text, "contacts") == [
+        '  - dmr: {id: cont1, name: "Local 2", ring: false, type: GroupCall, '
+        "number: 2, openGD77: {timeSlotOverride: TS2}}",
+        '  - dmr: {id: cont2, name: "Wide 1", ring: false, type: GroupCall, '
+        "number: 1, openGD77: {timeSlotOverride: TS1}}",
+    ]
+    assert section(text, "groupLists") == [
+        '  - {id: grp1, name: "Hill TGS", contacts: [cont1, cont2]}'
+    ]
+    assert channel_dicts(text) == [
+        {
+            "type": "dmr",
+            "id": "ch1",
+            "name": '"Hill"',
+            "rxFrequency": "440 MHz",
+            "txFrequency": "445 MHz",
+            "power": "Low",
+            "rxOnly": "false",
+            "colorCode": "7",
+            "timeSlot": "TS2",
+            "contact": "cont1",
+            "groupList": "grp1",
+        }
+    ]
+    assert section(text, "zones") == ['  - {id: zone1, name: "All", A: [ch1], B: []}']
+
+
+def test_digital_simplex_channel():
+    tg = Talkgroup("Parrot", 9998, kind=ContactType.PRIVATE, timeslot=2)
+    channel = DigitalChannel("Simplex", 441.0, talkgroup=tg)
+    text = Codeplug_to_radiofoundry_yaml(codeplug([channel]))
+    assert "type: PrivateCall, number: 9998" in section(text, "contacts")[0]
+    (ch,) = channel_dicts(text)
+    # no offset means simplex
+    assert ch["rxFrequency"] == ch["txFrequency"] == "441 MHz"
+    assert ch["timeSlot"] == "TS2"
+    assert ch["contact"] == "cont1"
+    assert "groupList" not in ch
+
+
+@pytest.mark.parametrize(
+    "kwargs, expected",
+    [
+        ({}, {"bandwidth": "Wide", "rxTone": "~", "txTone": "~", "power": "High"}),
+        ({"bandwidth": Bandwidth._20}, {"bandwidth": "Wide"}),
+        ({"bandwidth": Bandwidth._125}, {"bandwidth": "Narrow"}),
+        (
+            {"tone_encode": "88.5", "tone_decode": "D023"},
+            {"txTone": "{ctcss: 88.5 Hz}", "rxTone": "{dcs: 23}"},
+        ),
+        ({"rx_only": True}, {"rxOnly": "true"}),
+        ({"power": Power.MED}, {"power": "Mid"}),
+        ({"power": Power.TURBO}, {"power": "Max"}),
+        ({"offset": -0.6}, {"rxFrequency": "146.96 MHz", "txFrequency": "146.36 MHz"}),
+    ],
+)
+def test_analog_channel(kwargs, expected):
+    text = Codeplug_to_radiofoundry_yaml(
+        codeplug([AnalogChannel("FM", 146.96, **kwargs)])
+    )
+    (ch,) = channel_dicts(text)
+    assert ch["type"] == "fm"
+    assert {key: ch[key] for key in expected} == expected
+
+
+def test_tones_that_dzcb_does_not_validate(monkeypatch, caplog):
+    monkeypatch.setattr(dzcb.tone, "REQUIRE_VALID_TONE", False)
+    channel = AnalogChannel("FM", 146.96, tone_encode="D754I", tone_decode="CSQ")
+    caplog.clear()
+    (ch,) = channel_dicts(Codeplug_to_radiofoundry_yaml(codeplug([channel])))
+    assert ch["txTone"] == "{dcs: -754}"
+    assert ch["rxTone"] == "~"
+    assert "leaving out unknown tone 'CSQ'" in caplog.text
+
+
+def test_names_are_quoted_and_shortened():
+    tgs = (
+        Talkgroup("Southwest Washington", 1, timeslot=2),
+        Talkgroup('Say "Hi": #1', 2, timeslot=1),
+    )
+    channel, grouplist = repeater("201", tgs)
+    text = Codeplug_to_radiofoundry_yaml(codeplug([channel], [grouplist]))
+    contacts = section(text, "contacts")
+    # the timeslot stays at the end of a shortened name
+    assert 'name: "Southwest Wash 2"' in contacts[0]
+    assert 'name: "Say \\"Hi\\": #1"' in contacts[1]
+    # not a number
+    assert channel_dicts(text)[0]["name"] == '"201"'
+
+
+def test_zone_names_stay_unique_when_shortened():
+    channels = [AnalogChannel("FM", 146.52)]
+    zones = [Zone("Portland OR UHF 30mi", channels), Zone("Portland OR UHF 50mi", channels)]
+    text = Codeplug_to_radiofoundry_yaml(codeplug(channels, zones=zones))
+    assert [line.split('"')[1] for line in section(text, "zones")] == [
+        "Portland OR UHF",
+        "Portland OR UH 2",
+    ]
+
+
+def test_same_rf_channels_stay_in_their_own_zones():
+    # these compare equal, because Channel equality ignores the name
+    north, south = AnalogChannel("North", 146.52), AnalogChannel("South", 146.52)
+    zones = [Zone("N", [north], [north]), Zone("S", [south], [south])]
+    text = Codeplug_to_radiofoundry_yaml(codeplug([north, south], zones=zones))
+    assert section(text, "zones") == [
+        '  - {id: zone1, name: "N", A: [ch1], B: []}',
+        '  - {id: zone2, name: "S", A: [ch2], B: []}',
+    ]
+
+
+def test_scanlists_become_zones():
+    channels = [AnalogChannel("A", 146.52), AnalogChannel("B", 146.54)]
+    scanlists = [ScanList("All", channels), ScanList("Scan", channels[1:])]
+    text = Codeplug_to_radiofoundry_yaml(codeplug(channels, scanlists=scanlists))
+    assert section(text, "zones") == [
+        '  - {id: zone1, name: "All", A: [ch1, ch2], B: []}',
+        '  - {id: zone2, name: "Scan", A: [ch2], B: []}',
+    ]
+
+
+def test_out_of_band_channels_are_left_out():
+    channels = [AnalogChannel("220", 223.5), AnalogChannel("2m", 146.52)]
+    text = Codeplug_to_radiofoundry_yaml(codeplug(channels))
+    assert [ch["name"] for ch in channel_dicts(text)] == ['"2m"']
+
+
+def test_long_grouplist_is_trimmed(caplog):
+    caplog.set_level(logging.INFO)
+    # a talkgroup from the overflow list goes first, then the end of the list
+    tgs = (Talkgroup("PS1-DNU", 91111),) + talkgroups(33)
+    channel, grouplist = repeater("Hill", tgs)
+    text = Codeplug_to_radiofoundry_yaml(codeplug([channel], [grouplist]))
+    members = section(text, "groupLists")[0].split("contacts: ")[1]
+    assert members == "[{}]}}".format(
+        ", ".join("cont{}".format(n) for n in range(2, 34))
+    )
+    assert "leaving out: PS1-DNU, TG1032" in caplog.text
+    # the default talkgroup is one that the group list still has
+    assert channel_dicts(text)[0]["contact"] == "cont2"
+    # and the ones left out are still contacts
+    assert len(section(text, "contacts")) == 34
+
+
+def test_grouplists_are_shared_only_over_the_limit(caplog):
+    tgs = talkgroups(2)
+
+    def build(count):
+        pairs = [
+            repeater("R{}".format(n), tgs, frequency=440 + n / 80) for n in range(count)
+        ]
+        return Codeplug_to_radiofoundry_yaml(
+            codeplug([ch for ch, _ in pairs], [gl for _, gl in pairs])
+        )
+
+    assert len(section(build(GROUPLISTS_MAX), "groupLists")) == GROUPLISTS_MAX
+    text = build(GROUPLISTS_MAX + 1)
+    assert len(section(text, "groupLists")) == 1
+    assert {ch["groupList"] for ch in channel_dicts(text)} == {"grp1"}
+    assert "group lists is over the limit" not in caplog.text
+
+
+def test_too_many_grouplists(caplog):
+    pairs = [
+        repeater("R{}".format(n), talkgroups(1, start=n + 1), frequency=440 + n / 80)
+        for n in range(GROUPLISTS_MAX + 1)
+    ]
+    text = Codeplug_to_radiofoundry_yaml(
+        codeplug([ch for ch, _ in pairs], [gl for _, gl in pairs])
+    )
+    assert len(section(text, "groupLists")) == GROUPLISTS_MAX
+    last = channel_dicts(text)[-1]
+    # still usable on its default talkgroup
+    assert "groupList" not in last
+    assert last["contact"] == "cont{}".format(GROUPLISTS_MAX + 1)
+    assert "leaving out: R76 TGS" in caplog.text
+
+
+def test_too_many_zones_and_zone_channels(caplog):
+    channels = [AnalogChannel("C{}".format(n), 146 + n / 200) for n in range(81)]
+    zones = [Zone("Big", channels, channels)] + [
+        Zone("Z{}".format(n), channels[:1]) for n in range(ZONES_MAX)
+    ]
+    text = Codeplug_to_radiofoundry_yaml(codeplug(channels, zones=zones))
+    written = section(text, "zones")
+    assert len(written) == ZONES_MAX
+    assert "ch80]" in written[0]
+    assert "Zone 'Big': 81 is over the limit of 80, leaving out: C80" in caplog.text
+    assert "leaving out: Z67" in caplog.text
+
+
+def test_too_many_channels(caplog):
+    channels = [
+        AnalogChannel("C{}".format(n), 401.0 + n / 80, dedup_key=n) for n in range(1025)
+    ]
+    zones = [Zone("End", channels[-2:])]
+    text = Codeplug_to_radiofoundry_yaml(codeplug(channels, zones=zones))
+    assert len(channel_dicts(text)) == 1024
+    # no reference to the channel that was left out
+    assert "A: [ch1024]" in section(text, "zones")[0]
+    assert "leaving out: C1024" in caplog.text
+
+
+def test_talkgroup_on_both_timeslots_warns(caplog):
+    one, gl_one = repeater("Hill", (Talkgroup("USA", 3100, timeslot=1),))
+    two, gl_two = repeater(
+        "Valley", (Talkgroup("USA", 3100, timeslot=2),), frequency=441.0
+    )
+    text = Codeplug_to_radiofoundry_yaml(codeplug([one, two], [gl_one, gl_two]))
+    # each repeater's default talkgroup is right
+    assert [(ch["contact"], ch["timeSlot"]) for ch in channel_dicts(text)] == [
+        ("cont1", "TS1"),
+        ("cont2", "TS2"),
+    ]
+    assert "Talkgroup 'USA' (3100) is on both timeslots" in caplog.text
+    assert "it's on timeslot 2 at: Valley" in caplog.text
+
+
+def test_same_talkgroup_and_timeslot_does_not_warn(caplog):
+    tgs = (Talkgroup("USA", 3100, timeslot=2),)
+    one, gl_one = repeater("Hill", tgs)
+    two, gl_two = repeater("Valley", tgs, frequency=441.0)
+    Codeplug_to_radiofoundry_yaml(codeplug([one, two], [gl_one, gl_two]))
+    assert "both timeslots" not in caplog.text
+
+
+def test_excluded_grouplist():
+    hill, gl_hill = repeater("Hill", talkgroups(2))
+    valley, gl_valley = repeater("Valley", talkgroups(2), frequency=441.0)
+    cp = codeplug([hill, valley], [gl_hill, gl_valley]).filter(
+        exclude=Ordering(grouplists=["Hill"])
+    )
+    ch_hill, ch_valley = channel_dicts(Codeplug_to_radiofoundry_yaml(cp))
+    assert ch_hill["contact"] == "cont1"
+    assert "groupList" not in ch_hill
+    assert ch_valley["groupList"] == "grp1"
+
+
+def test_empty_codeplug():
+    text = Codeplug_to_radiofoundry_yaml(Codeplug())
+    for key in ("contacts", "groupLists", "channels", "zones"):
+        assert "\n{}: []\n".format(key) in text
+
+
+def test_complex_codeplug(complex_codeplug):
+    text = Codeplug_to_radiofoundry_yaml(complex_codeplug)
+    assert len(channel_dicts(text)) == 9

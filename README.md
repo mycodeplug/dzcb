@@ -119,6 +119,27 @@ contain the 4 CSV files used by the program:
   
 Note: these files are actually semicolon separated.
 
+## RadioFoundry YAML
+
+For radios running [RadioFoundry](https://github.com/RadioFoundry/RadioFoundry)
+firmware. If `--radiofoundry` is specified, the `radiofoundry` subdir of the output
+directory will contain `codeplug.yaml`. Open it in the
+[Codeplug Editor](https://radiofoundry.org/docs/user/04-programming), set your DMR ID
+and callsign if the editor doesn't have them yet, and write it to the radio. Opening
+the file replaces the channels, zones, contacts and RX group lists in the editor.
+
+Each repeater is one channel, with its static talkgroups in an RX group list. Choosing
+a talkgroup on the radio also switches to that talkgroup's timeslot.
+
+* The radio hears one timeslot at a time: the one the chosen talkgroup is on.
+* An RX group list holds 32 talkgroups. The ones left out are named in the log. They are
+  still in the radio's contacts.
+* If a talkgroup ID is on timeslot 1 at some repeaters and timeslot 2 at others, the radio
+  uses the same timeslot for it everywhere. `dzcb` logs a warning that names the repeaters
+  where that is wrong.
+* Scan lists are written as zones, because the editor doesn't import scan lists.
+* Channels outside 136-174 MHz and 400-480 MHz are left out.
+
 # Input Format
 
 ## K7ABD style
@@ -429,6 +450,7 @@ usage: python -m dzcb [-h] [--pnwdigital] [--seattledmr] [--default-k7abd] [--k7
                    [--exclude [CSV [CSV ...]]] [--order [CSV [CSV ...]]] [--reverse-order [CSV [CSV ...]]]
                    [--replacements [CSV [CSV ...]]] [--anytone [RADIO [RADIO ...]]] [--dmrconfig-template [CONF [CONF ...]]]
                    [--farnsworth-template-json [JSON [JSON ...]]] [--gb3gf [RADIO [RADIO ...]]]
+                   [--radiofoundry]
                    outdir
 
 dzcb: DMR Zone Channel Builder
@@ -474,6 +496,7 @@ optional arguments:
   --gb3gf [RADIO [RADIO ...]]
                         Generate GB3GF CSV files in the 'gb3gf' subdir for the given radio types. If no radios are provided,
                         use default: (opengd77)
+  --radiofoundry        Generate a YAML codeplug for the RadioFoundry Codeplug Editor in the 'radiofoundry' subdir
 ```
 
 ## Python API
