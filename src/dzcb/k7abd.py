@@ -177,7 +177,8 @@ def Analog_from_csv(analog_repeaters_csv):
             zname, found, code = zname.partition(";")
             name = r[CHANNEL_NAME]
             frequency = float(r[RX_FREQ])
-            offset = round(float(r[TX_FREQ]) - frequency, 1)
+            # the model rounds this to 10 Hz, which keeps odd splits such as 5.05 MHz
+            offset = float(r[TX_FREQ]) - frequency
             power = r[POWER]
             bandwidth = r[BANDWIDTH].rstrip("K")
             tone_encode = (
@@ -258,7 +259,7 @@ def DigitalRepeaters_from_k7abd_csv(digital_repeaters_csv, talkgroups_by_name):
                 zname,
             )
             continue
-        offset = round(float(r.pop("TX Freq")) - frequency, 1)
+        offset = float(r.pop("TX Freq")) - frequency
         color_code = r.pop("Color Code")
         power = r.pop("Power")
         talkgroups = []
@@ -334,7 +335,7 @@ def DigitalChannels_from_k7abd_csv(digital_others_csv, talkgroups_by_name):
         zname, found, code = r.pop("Zone Name", r.pop("Zone")).partition(";")
         name = r.pop("Channel Name")
         frequency = float(r.pop("RX Freq"))
-        offset = round(float(r.pop("TX Freq")) - frequency, 1)
+        offset = float(r.pop("TX Freq")) - frequency
         color_code = r.pop("Color Code")
         power = r.pop("Power")
         tg_name = r.pop("Talk Group")

@@ -445,7 +445,7 @@ channels:
       id: ch31
       name: "Hazel Dell 443.8"
       rxFrequency: 443.8 MHz
-      txFrequency: 448.8 MHz
+      txFrequency: 448.825 MHz
       power: High
       rxOnly: false
       bandwidth: Wide
@@ -2402,7 +2402,7 @@ channels:
       id: ch224
       name: "Mazama VHF"
       rxFrequency: 145.21 MHz
-      txFrequency: 148.01 MHz
+      txFrequency: 147.99 MHz
       power: High
       rxOnly: false
       colorCode: 3

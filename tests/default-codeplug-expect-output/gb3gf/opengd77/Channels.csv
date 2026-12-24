@@ -29,7 +29,7 @@ Channel Number;Channel Name;Channel Type;Rx Frequency;Tx Frequency;Colour Code;T
 28;Yacolt 443.12500;Analog;443.125;448.125;None;1;N/A;None;94.8;94.8;High;25KHz;1;No;No;No;90;No
 29;Yacolt 440.32500;Analog;440.325;445.325;None;1;N/A;None;100.0;100.0;High;25KHz;1;No;No;No;90;No
 30;Timber 145.27000;Analog;145.27;144.67;None;1;N/A;None;107.2;107.2;High;25KHz;1;No;No;No;90;No
-31;Hazel Dell 443.8;Analog;443.8;448.8;None;1;N/A;None;None;100.0;High;25KHz;1;No;No;No;90;No
+31;Hazel Dell 443.8;Analog;443.8;448.825;None;1;N/A;None;None;100.0;High;25KHz;1;No;No;No;90;No
 32;Hockinson 444.72;Analog;444.725;449.725;None;1;N/A;None;None;107.2;High;25KHz;1;No;No;No;90;No
 33;Seaside 147.0000;Analog;147.0;147.6;None;1;N/A;None;None;118.8;High;25KHz;1;No;No;No;90;No
 34;Vancouver 440.15;Analog;440.15;445.15;None;1;N/A;None;None;None;High;25KHz;1;No;No;No;90;No
@@ -222,7 +222,7 @@ Channel Number;Channel Name;Channel Type;Rx Frequency;Tx Frequency;Colour Code;T
 221;Kelso/Columbia;Digital;444.7125;449.7125;1;1;N/A;KEC TGS;None;None;High;12.5KHz;Disabled;No;No;No;90;No
 222;Lewiston ID;Digital;442.1;447.1;1;1;N/A;LEW TGS;None;None;High;12.5KHz;Disabled;No;No;No;90;No
 223;Longview/Rainier;Digital;441.7;446.7;1;1;N/A;LVR TGS;None;None;High;12.5KHz;Disabled;No;No;No;90;No
-224;Mazama VHF;Digital;145.21;148.01;3;1;N/A;MAZ TGS;None;None;High;12.5KHz;Disabled;No;No;No;90;No
+224;Mazama VHF;Digital;145.21;147.99;3;1;N/A;MAZ TGS;None;None;High;12.5KHz;Disabled;No;No;No;90;No
 225;MM/RexX 2Slot;Digital;430.4375;439.4375;1;1;N/A;MMR TGS;None;None;Low;12.5KHz;Disabled;No;No;No;90;No
 226;MM/Wes 430;Digital;430.4125;430.4125;1;1;N/A;MMW TGS;None;None;Low;12.5KHz;Disabled;No;No;No;90;No
 227;MM/Peter 430;Digital;430.4125;430.4125;1;1;N/A;MMP TGS;None;None;Low;12.5KHz;Disabled;No;No;No;90;No
