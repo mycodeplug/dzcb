@@ -156,8 +156,8 @@ def test_exclusive_zones_do_not_overlap(monkeypatch, tmp_path):
     overlap = read_zone(tmp_path / "Analog__Overlap.csv")
     assert set(seattle) == {"SEA", "BEL", "NEW"}
     assert set(tacoma) == {"TAC", "FED"}
-    # non-exclusive zones still include everything in range, any mode
-    assert set(overlap) == {"SEA", "BEL", "TAC", "FED", "DMR", "NEW"}
+    # non-exclusive zones still include every FM repeater in range
+    assert set(overlap) == {"SEA", "BEL", "TAC", "FED", "NEW"}
 
 
 def test_exclusive_zones_only_compete_when_criteria_match(monkeypatch, tmp_path):
@@ -679,3 +679,33 @@ def test_route_zones_log_attribution(tmp_path, no_rb_env, caplog):
     with caplog.at_level(logging.INFO):
         assert repeaterbook.route_zones_to_k7abd(routes, tmp_path, tmp_path) == 1
     assert "Data provided by repeaterbook.com" in caplog.text
+
+
+@pytest.mark.parametrize("field", ("FM Analog", "Analog Capable"))
+def test_digital_only_repeaters_left_out_by_default(field):
+    def calls(**criteria):
+        zone = {
+            "Lat": "47.6",
+            "Long": "-122.3",
+            "Distance": "25",
+            "Unit": "miles",
+            "Band(2m;1.25m;70cm)": "2m",
+            **criteria,
+        }
+        return [r["Callsign"] for r in repeaterbook.filter_repeaters(repeaters, zone)]
+
+    unlisted = rpt("UNLISTED", 47.6, -122.3)
+    del unlisted["FM Analog"]
+    repeaters = [
+        rpt("FM", 47.6, -122.3, field=field),
+        rpt("DMR", 47.6, -122.3, analog="No", field=field),
+        rpt("BLANK", 47.6, -122.3, analog="", field=field),
+        unlisted,
+    ]
+    # without a yes or no, a repeater stays
+    assert calls() == ["FM", "BLANK", "UNLISTED"]
+    assert calls(Analog="") == ["FM", "BLANK", "UNLISTED"]
+    # a zone's own criterion replaces the default
+    assert calls(Analog="Yes") == ["FM"]
+    assert calls(Analog="No") == ["DMR"]
+    assert calls(**{field: "No"}) == ["DMR"]

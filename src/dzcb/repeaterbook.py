@@ -616,6 +616,16 @@ def matches_criteria(repeater, criteria):
     return True
 
 
+def is_not_analog(repeater):
+    """
+    True if the data says that a repeater doesn't do FM, e.g. it's DMR only.
+
+    False if it doesn't say, such as a website export without that column.
+    """
+    value = str(repeater_field(repeater, CSV_ANALOG)).strip().lower()
+    return value in ("no", "n", "false", "0", "off")
+
+
 def check_exclusive_zone(name, zone):
     """Refuse an exclusive zone without a center and radius to compare."""
     missing = [
@@ -671,6 +681,11 @@ def filter_repeaters(repeaters, zone):
         for b in zone.pop(CSV_BAND).strip().split(";")
         if b
     ]
+    # Repeaters become FM channels, so leave out the ones that can't do FM,
+    # unless the zone has its own analog criterion
+    analog_only = not any(
+        str(zone.get(field) or "").strip() for field in (CSV_ANALOG, *ANALOG_FIELDS)
+    )
     matching = []
     # Find matching repeaters
     for r in repeaters:
@@ -712,6 +727,8 @@ def filter_repeaters(repeaters, zone):
                     )
                 )
                 continue
+        if analog_only and is_not_analog(r):
+            continue
         # remaining fields in the zone list are criteria to satisfy
         if matches_criteria(r, zone):
             matching.append((distance, r))

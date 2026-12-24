@@ -11,10 +11,12 @@ These go in the `--repeaterbook-proximity-csv` file.
 | `Exclusive` | With `Yes`, each repeater goes only to the nearest exclusive zone that accepts it. Needs `Lat`, `Long` and `Distance`. |
 | `Lead` | Number of repeaters to put first, ahead of the distance order. See below. |
 | `Lead Bands` | Bands a scored lead may use, such as `2m;70cm`. |
-| `Analog` | Matches `Analog Capable` or `FM Analog`, whichever the data has. |
 
 Any other column is a RepeaterBook field that must match. Empty cells match
 anything.
+
+Repeaters become FM channels, so the ones that RepeaterBook lists as not FM, such
+as DMR only, are left out.
 
 ## Lead repeaters
 
