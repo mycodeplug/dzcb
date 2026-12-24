@@ -2,7 +2,9 @@
 dzcb.repeaterbook - export JSON from Repeaterbook, convert to K7ABD CSV format
 """
 import argparse
+import asyncio
 import csv
+import datetime
 import hashlib
 import json
 import logging
@@ -20,9 +22,16 @@ logger = logging.getLogger(__name__)
 
 # North America export endpoint, queried one state at a time with ?state_id=<FIPS>
 #
-# Since 2026-03-31 RepeaterBook only answers approved clients. Each user must
-# request access and generate their own token (https://www.repeaterbook.com/wiki/doku.php?id=api);
-# a distributed tool must not embed one. dzcb reads it from the environment:
+# Since 2026-03-31 RepeaterBook only answers approved clients. dzcb isn't one,
+# but the "repeaterbook" package on PyPI is (App #114), and any RepeaterBook
+# user can generate a token for it. With the dzcb[repeaterbook] extra installed
+# (Python 3.11+), that package makes the requests, under its own identity:
+#
+#   REPEATERBOOK             personal token for the repeaterbook package
+#
+# Users with their own approved application can have dzcb make the requests
+# (https://www.repeaterbook.com/wiki/doku.php?id=api). A distributed tool must
+# not embed a token, so dzcb reads it from the environment:
 #
 #   DZCB_REPEATERBOOK_TOKEN  personal API token (sent as X-RB-App-Token)
 #   DZCB_REPEATERBOOK_UA     User-Agent: app name/version or URL and a contact email
@@ -33,7 +42,8 @@ logger = logging.getLogger(__name__)
 #
 #   DZCB_REPEATERBOOK_EXPORTS  a Custom CSV export file, or a folder of them
 #
-# With neither, proximity zones are skipped with a warning.
+# The first of these that is set is used, in the order above. With none,
+# proximity zones are skipped with a warning.
 # RepeaterBook data may not be redistributed without written permission.
 REPEATERBOOK_API = "https://www.repeaterbook.com/api/export.php"
 REPEATERBOOK_API_DELAY = 30
@@ -41,7 +51,13 @@ REPEATERBOOK_LAST_FETCH = 0
 REPEATERBOOK_TOKEN_ENV = "DZCB_REPEATERBOOK_TOKEN"
 REPEATERBOOK_UA_ENV = "DZCB_REPEATERBOOK_UA"
 REPEATERBOOK_TIMEOUT = 60
+# the name used by the repeaterbook package's own documentation
+REPEATERBOOK_PACKAGE_TOKEN_ENV = "REPEATERBOOK"
+REPEATERBOOK_PACKAGE_INSTALL = "pip install 'dzcb[repeaterbook]' (Python 3.11 or newer)"
 REPEATERBOOK_EXPORTS_ENV = "DZCB_REPEATERBOOK_EXPORTS"
+
+# RepeaterBook asks for this wherever its data is used
+REPEATERBOOK_ATTRIBUTION = "Data provided by repeaterbook.com (https://www.repeaterbook.com/)"
 
 # Limit default state to avoid unnecessary API hits
 # Users will want to pass the state on the command line
@@ -330,6 +346,72 @@ def iter_cached_repeaters(states=None, max_age=REPEATERBOOK_CACHE_MAX_AGE):
             yield repeater
 
 
+def package_client(token):
+    """
+    Return a client from the optional repeaterbook package.
+
+    It keeps the package's own User-Agent, which RepeaterBook approved and
+    which the token belongs to, and caches responses in dzcb's cache directory.
+
+    :raise ImportError: if the package is not installed
+    """
+    import anyio
+    from repeaterbook.services import RepeaterBookAPI
+
+    return RepeaterBookAPI(
+        app_token=token,
+        working_dir=anyio.Path(appdir.user_cache_dir),
+        max_cache_age=datetime.timedelta(seconds=REPEATERBOOK_CACHE_MAX_AGE),
+    )
+
+
+def fetch_package_json(client, url, retries=3):
+    """
+    Export a URL with a package_client, or return its cached response.
+
+    Like fetch_json, 429 responses back off for Retry-After seconds.
+    """
+    import aiohttp
+    from repeaterbook.exceptions import RepeaterBookError, RepeaterBookRateLimitError
+
+    for attempt in range(retries):
+        try:
+            return asyncio.run(client.export_json(url))
+        except RepeaterBookRateLimitError as exc:
+            if attempt == retries - 1:
+                raise RepeaterbookError(
+                    "RepeaterBook rate limit retries exhausted"
+                ) from exc
+            delay = 60 if exc.retry_after is None else exc.retry_after
+            logger.warning("RepeaterBook rate limited; retrying in %s s", delay)
+            time.sleep(delay)
+        except (RepeaterBookError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            raise RepeaterbookError(
+                "RepeaterBook request with the repeaterbook package failed: {}".format(
+                    exc or type(exc).__name__
+                )
+            ) from exc
+
+
+def iter_package_repeaters(client, states=None):
+    """Yield repeaters, in the API's own format, from a package_client."""
+    from repeaterbook.models import ExportQuery
+
+    if states is None:
+        states = REPEATERBOOK_DEFAULT_STATES
+    for state in states:
+        query = ExportQuery(state_ids=frozenset({state_id(state)}))
+        for url in client.urls_export(query):
+            results = fetch_package_json(client, url)["results"]
+            logger.info(
+                "Load RepeaterBook data for %s with the repeaterbook package: %s records",
+                state,
+                len(results),
+            )
+            for repeater in results:
+                yield repeater
+
+
 def export_files(path):
     """
     Return the export CSV files at path: the file itself, or a folder's *.csv.
@@ -426,11 +508,25 @@ def exports_path(exports=None):
 
 def iter_repeaters(states=None, exports=None):
     """
-    Yield repeaters from the API when a token is set, otherwise from website
-    exports: the exports path, or DZCB_REPEATERBOOK_EXPORTS.
+    Yield repeaters from the first source that is set up: the repeaterbook
+    package (REPEATERBOOK), the API (DZCB_REPEATERBOOK_TOKEN), or website
+    exports (the exports path, or DZCB_REPEATERBOOK_EXPORTS).
 
     :raise RepeaterbookAuthMissing: if there is no token and no export CSV
     """
+    package_token = os.environ.get(REPEATERBOOK_PACKAGE_TOKEN_ENV, "").strip()
+    if package_token:
+        try:
+            client = package_client(package_token)
+        except ImportError as exc:
+            logger.warning(
+                "%s is set, but the repeaterbook package can't be used (%s). Install it with: %s",
+                REPEATERBOOK_PACKAGE_TOKEN_ENV,
+                exc,
+                REPEATERBOOK_PACKAGE_INSTALL,
+            )
+        else:
+            return iter_package_repeaters(client, states=states)
     token = os.environ.get(REPEATERBOOK_TOKEN_ENV, "").strip()
     exports = exports_path(exports)
     if exports and token:
@@ -787,8 +883,7 @@ def zones_to_k7abd(
     Zones marked Exclusive=Yes do not overlap: each repeater goes only to the
     nearest exclusive zone that accepts it (radius, bands and criteria).
 
-    Repeaters come from the API when DZCB_REPEATERBOOK_TOKEN is set, otherwise
-    from website export CSV files in exports (or DZCB_REPEATERBOOK_EXPORTS).
+    See iter_repeaters for where the repeaters come from.
 
     leads is a dict of zone name -> pins, from load_leads.
 
@@ -799,10 +894,13 @@ def zones_to_k7abd(
         repeaters = list(iter_repeaters(states=states, exports=exports))
     except RepeaterbookAuthMissing as exc:
         logger.warning(
-            "Skipping RepeaterBook proximity zones: %s (or provide website export CSV files)",
+            "Skipping RepeaterBook proximity zones: %s (or set %s to use the repeaterbook "
+            "package, or provide website export CSV files)",
             exc,
+            REPEATERBOOK_PACKAGE_TOKEN_ENV,
         )
         return 0
+    logger.info(REPEATERBOOK_ATTRIBUTION)
     check_coordinates(repeaters)
     zones = list(proximity_zones(input_csv))
     warn_missing_criteria(repeaters, zones)
@@ -919,6 +1017,8 @@ def route_zones_to_k7abd(
                 )
         logger.debug("Generate route zone '%s' (%s channels)", name, len(matching))
         written += 1
+    if written:
+        logger.info(REPEATERBOOK_ATTRIBUTION)
     return written
 
 

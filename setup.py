@@ -36,6 +36,10 @@ setuptools.setup(
         'importlib-resources',
         'requests~=2.31',
     ],
+    extras_require={
+        # RepeaterBook proximity zones; the package has no older Python support
+        'repeaterbook': ['repeaterbook>=0.13,<1; python_version >= "3.11"'],
+    },
     classifiers=[
         'Intended Audience :: Developers',
         'Development Status :: 3 - Alpha',
