@@ -246,6 +246,7 @@ def Zone_to_dict(z):
 
 
 def Codeplug_to_json(cp, based_on=None):
+    cp = cp.with_channel_types(AnalogChannel, DigitalChannel)
     cp_dict = {}
     if based_on is not None:
         if hasattr(based_on, "read"):

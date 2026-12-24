@@ -6,7 +6,7 @@ Ex: OpenGD77
 import csv
 import logging
 
-from dzcb.model import AnalogChannel, Bandwidth
+from dzcb.model import AnalogChannel, Bandwidth, DigitalChannel
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +41,7 @@ value_replacements = {
 
 
 def Codeplug_to_gb3gf_opengd77_csv(cp, output_dir):
+    cp = cp.with_channel_types(AnalogChannel, DigitalChannel)
     # filter down to supported frequency ranges
     cp = cp.filter(ranges=((136.0, 174.0), (400.0, 480.0)))
     # will keep track of contacts separately and write them at the end

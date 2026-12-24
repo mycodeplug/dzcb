@@ -364,6 +364,42 @@ class DigitalChannel(Channel):
         # return name
 
 
+def _dgid_validator(instance, attribute, value):
+    if not 0 <= value <= 99:
+        raise ValueError(
+            "field {!r} for {} must be a DG-ID from 0 to 99, not {}".format(
+                attribute.name, instance.name, value
+            )
+        )
+
+
+class YSFVoice(ConvertibleEnum):
+    """What a YSF channel transmits. Radios receive both."""
+
+    DN = "DN"
+    VW = "VW"
+
+
+@attr.s(frozen=True)
+class YSFChannel(Channel):
+    """
+    A Yaesu System Fusion (C4FM) channel. YSF identifies stations by callsign,
+    so there are no contacts, group lists or timeslots.
+    """
+
+    # fixed bandwidth for digital
+    bandwidth = Bandwidth._125
+    squelch = 0
+    tx_dgid = attr.ib(default=0, validator=_dgid_validator, converter=int)
+    # 0 hears every DG-ID
+    rx_dgid = attr.ib(default=0, validator=_dgid_validator, converter=int)
+    voice = attr.ib(
+        default=YSFVoice.DN,
+        validator=attr.validators.instance_of(YSFVoice),
+        converter=YSFVoice.from_any,
+    )
+
+
 @attr.s(frozen=True)
 class ScanList:
     """
@@ -832,7 +868,7 @@ class Codeplug:
             return ch
 
         def talkgroup_exists(ch, contact_set):
-            if isinstance(ch, AnalogChannel):
+            if not isinstance(ch, DigitalChannel):
                 return True
             if ch.static_talkgroups:
                 # missing talkgroups will be pruned by `order_static_talkgroups`
@@ -896,6 +932,32 @@ class Codeplug:
         )
 
         return attr.evolve(self, **cp)
+
+    def with_channel_types(self, *channel_types):
+        """
+        Return a codeplug with only the given kinds of channel, for an output
+        that can't represent the others.
+
+        Zones and scanlists that end up empty are removed.
+        """
+        channels = [ch for ch in self.channels if isinstance(ch, channel_types)]
+        dropped = [ch for ch in self.channels if not isinstance(ch, channel_types)]
+        if not dropped:
+            return self
+        logger.info(
+            "Excluding %s channels of a type this output doesn't support: %s",
+            len(dropped),
+            ", ".join(ch.name for ch in dropped),
+        )
+        removed = {ch._uid for ch in dropped}
+        return attr.evolve(
+            self,
+            channels=channels,
+            scanlists=ScanList.prune_missing_channels(
+                self.scanlists, channels, removed
+            ),
+            zones=Zone.prune_missing_channels(self.zones, channels, removed),
+        )
 
     def replace_scanlists(self, scanlist_dicts):
         """

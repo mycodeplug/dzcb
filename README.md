@@ -161,6 +161,8 @@ a talkgroup on the radio also switches to that talkgroup's timeslot.
   uses the same timeslot for it everywhere. `dzcb` picks the one that is right at the most
   repeaters, and logs a warning that names the others.
 * Scan lists are written as zones, because the editor doesn't import scan lists.
+* YSF channels only transmit if the radio has a YSF callsign. Opening a file with YSF
+  channels replaces the callsign in the editor, so set it in the template as above.
 * Channels outside 136-174 MHz and 400-480 MHz are left out.
 
 # Input Format
@@ -192,6 +194,13 @@ Particularly be wary of trucated names.
   * The value for the talkgroup column should be "-", "1", or "2"
   * The talkgroup names must exist in the talkgroups file.
   * Some codeplug targets will create a zone for each frequency with channels for each static talkgroup.
+* `YSF__ZoneName.csv` -- System Fusion (C4FM) repeaters and simplex. This is a `dzcb` extension to the format.
+  * Zone, Channel Name, Power, RX Freq, TX Freq, TX DG-ID, RX DG-ID, Voice, TX Prohibit
+  * Only Zone, Channel Name, RX Freq and TX Freq are required.
+  * DG-IDs are 0 to 99, and 0 when blank. An RX DG-ID of 0 hears every DG-ID.
+  * Voice is what the radio transmits: "DN" (used when blank) or "VW". It receives both.
+  * Only the RadioFoundry output has YSF channels. The others leave them out, so for a repeater that also
+    does FM, add it to an Analog file too.
   
 ## Data Sources
 
