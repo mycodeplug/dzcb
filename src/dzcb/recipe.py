@@ -272,7 +272,8 @@ class CodeplugRecipe:
         Otherwise a sequence of Path to farnsworth template conf files is expected.
     :param output_gb3gf: if True, target OpenGD77 via GB3BF CSV import tool
         No other models are supported at this time.
-    :param output_radiofoundry: if True, write a YAML codeplug for the RadioFoundry Codeplug Editor
+    :param output_radiofoundry: if True, write a YAML codeplug for the RadioFoundry Codeplug Editor.
+        Otherwise a sequence of Path to YAML templates with the radio's own settings is expected.
     """
 
     # input control
@@ -326,7 +327,11 @@ class CodeplugRecipe:
         converter=bool_or_sequence_of_maybe_path,
     )
     output_gb3gf = attr.ib(default=None)
-    output_radiofoundry = attr.ib(default=False, validator=required_bool, converter=bool)
+    output_radiofoundry = attr.ib(
+        default=None,
+        validator=bool_or_sequence_of_Path,
+        converter=bool_or_sequence_of_maybe_path,
+    )
 
     merge_zones = attr.ib(default=False, validator=required_bool, converter=bool)
 
@@ -684,13 +689,31 @@ class CodeplugRecipe:
         if not self.output_radiofoundry:
             return
         rf_outdir = append_dir_and_create(self.output_dir, "radiofoundry")
-        outfile = rf_outdir / "codeplug.yaml"
-        # one channel per repeater, so this uses the codeplug before expansion
-        outfile.write_text(
-            dzcb.output.radiofoundry.Codeplug_to_radiofoundry_yaml(self._codeplug),
-            encoding="utf-8",
-        )
-        logger.info("Wrote RadioFoundry YAML to '%s'", outfile)
+        if self.output_radiofoundry is True:
+            outputs = [("codeplug.yaml", None)]
+        else:
+            outputs = [
+                (
+                    path.name,
+                    cache_user_or_default_text(
+                        "radiofoundry template",
+                        path,
+                        default_path=None,
+                        cache_dir=self.input_dir,
+                    ),
+                )
+                for path in self.output_radiofoundry
+            ]
+        for name, template in outputs:
+            outfile = rf_outdir / name
+            # one channel per repeater, so this uses the codeplug before expansion
+            outfile.write_text(
+                dzcb.output.radiofoundry.Codeplug_to_radiofoundry_yaml(
+                    self._codeplug, template=template
+                ),
+                encoding="utf-8",
+            )
+            logger.info("Wrote RadioFoundry YAML to '%s'", outfile)
 
     def output(self):
         self.anytone()
