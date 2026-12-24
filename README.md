@@ -88,6 +88,21 @@ of the output directory.
 
 (links fetched 2021/01/24)
 
+* **AT-D578UV III Plus** CPS 1.21 (`578_1_21`)
+* **AT-D578UV III Plus** CPS 1.22 (`578_1_22`; exported from firmware 2.09)
+* **AT-D878UVII Plus** CPS 4.00 (`878_4_00`): 2 m and 70 cm only
+* **AT-D890UV** CPS 1.05 (`890_1_05`; `890_1_03` is an alias): 2 m and 70 cm only
+
+The newer formats' column names and defaults are copied from real CPS exports.
+They aren't in the default set; ask for them with
+`--anytone 578_1_22 878_4_00 890_1_05` or `CodeplugRecipe(output_anytone=[...])`.
+
+With `CodeplugRecipe(anytone_talkgroup_metadata=True)`, the newer formats'
+talkgroup State, Country and Remarks columns are filled from Brandmeister's
+talkgroup list (cached for 7 days; skipped when offline). Because other networks
+reuse Brandmeister IDs for unrelated groups, they're only filled when the
+codeplug's talkgroup name matches Brandmeister's.
+
 ## GB3GF OpenGD77 CSV
 
 For import into [GB3GF CSV tool](http://www.gb3gf.co.uk/downloads.html).
@@ -124,6 +139,9 @@ Particularly be wary of trucated names.
   * To specify a **Private** call, suffix the talkgroup number with a "P"
 * `Digital-Other__ZoneName.csv` -- only really useful for digital simplex channels or private call
   * Zone, Channel Name, Power, RX Freq, TX Freq, Color Code, Talk Group, TimeSlot, Call Type, TX Permit
+  * TX Permit is one of "Always", "ChannelFree", "Same Color Code" (used when blank) or "Different Color Code".
+    dmrconfig and editcp output honor it, except that editcp has no "Different Color Code" and uses
+    "Color code" instead. Anytone output ignores it: "Always" for simplex, "Same Color Code" for repeaters.
 * `Digital-Repeaters__ZoneName.csv` -- each line is a digital channel with static talkgroup timeslot assignments
   * Zone Name, Comment, Power, RX Freq, TX Freq, Color Code, talkgroup1, talkgroup2, talkgroup3, ...
   * Typically the Zone Name field is semicolon separated: "Longer Name;LNM"
@@ -207,8 +225,46 @@ between requests. Responses are cached in a user and platform-specific cache
 directory for 1 hour, in line with RepeaterBook's retention terms. HTTP 429
 responses are retried after `Retry-After`.
 
+The optional `Exclusive` column keeps zones from overlapping: each repeater
+goes only to the nearest `Exclusive=Yes` zone whose radius, bands and other
+criteria accept it. An exclusive zone needs Lat, Long and Distance. Zones
+without the column still get every repeater in range.
+
 The optional `Analog` column matches either `Analog Capable` or `FM Analog`,
 whichever the API returns. An empty criteria cell matches anything.
+
+The optional `Lead` column puts that many repeaters at the front of the zone,
+ahead of the distance order, so the first channels are the ones most likely to
+be heard (for example in the middle of the night):
+
+* Pinned leads first: `--repeaterbook-leads-csv` (recipe: `repeaterbook_leads`)
+  has the columns `Zone Name`, `Callsign` and `Frequency`. A pinned repeater
+  goes first even if it isn't in the zone (it's taken from the rest of the
+  RepeaterBook data), and optional `Input Frequency`, `PL Tone`, `TSQ Tone`,
+  `City` and `Landmark` columns define one that isn't in RepeaterBook at all.
+  Pins work in route zones too.
+* Then the highest-scoring repeaters, up to `Lead` in total. The score adds
+  Wide Area 3, linked to AllStar/EchoLink/IRLP/WIRES 3, and ARES, RACES,
+  SKYWARN, CANWARN and Emergency Power 1 each, using whichever fields the data
+  has, then subtracts 1 point per 10 miles from the zone center. Repeaters with
+  no flags are never promoted, only one repeater per callsign and site is
+  chosen, and an optional `Lead Bands` column (e.g. `2m;70cm`) limits the
+  bands a scored lead may be on.
+
+RepeaterBook has no measure of how busy a repeater is, so pin the ones local
+hams know are monitored.
+
+#### Route zones
+
+`--repeaterbook-routes-csv` (recipe: `source_repeaterbook_routes`) builds one
+zone per RepeaterBook website highway or route export, keeping the export's
+order, which is the direction of travel. Its columns are `Zone Name`, `Export`
+(a file name relative to the exports folder), the band column and optional
+criteria such as `Analog`. Several rows may share a zone name, e.g. one
+highway export per state (RepeaterBook exports highways one state at a time);
+their exports are joined in row order without duplicates. Keep route exports in a subfolder (e.g.
+`routes/`) so they stay out of the proximity pool. Route zones need website
+exports; the API has no route search.
 
 Please respect their servers and submit changes requests to repeaterbook
 directly.
@@ -294,6 +350,17 @@ The format string will be passed the Repeaterbook API response dictionary
 for the repeater, so all valid fields are usable in the format string.
 
 The default name format is: `"{Callsign} {Nearest City} {Landmark}"`
+
+## Mixed analog and digital zones (`merge_zones`)
+
+By default, zones with the same name in different K7ABD files stay separate,
+and the later ones are numbered. With the recipe's `merge_zones=True` they
+become one zone: analog channels first (Analog files), then digital
+(Digital-Others, then Digital-Repeaters), each file in name order. A channel
+that is in more than one of the files is added once. Anytone zones can hold
+both kinds, so a route zone can carry its FM repeaters and a wide-area DMR
+talkgroup's sites (from a Digital-Others file) together. Outputs that make a
+zone per repeater still do that for Digital-Repeaters entries.
 
 # Bonus: Trim the Contact List
 

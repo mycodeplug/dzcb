@@ -3,9 +3,13 @@ Write series of CSV files acceptable for import into Anytone CPS tool
 
 Supported CPS versions
 
-    578: 1.11
+    578: 1.11, 1.21, 1.22
     868: 1.39
-    878: 1.21
+    878: 1.21, 4.00
+    890: 1.05 (alias 890_1_03)
+
+Field lists and default values for 578 1.21 and 1.22, 878 4.00 and 890 1.05 are taken
+from files exported by those CPS versions.
 
 """
 import csv
@@ -99,6 +103,33 @@ class TXPermit(enum.Enum):
 talkgroup_fields = ("No.", "Radio ID", "Name", "Call Type", "Call Alert")
 talkgroup_filename = "TalkGroups.CSV"
 talkgroup_filename_578_1_11 = "ContactTalkGroups.CSV"
+
+# Newer CPS versions carry location / remarks columns for each talkgroup
+talkgroup_fields_578_1_21 = (
+    "No.",
+    "Radio ID",
+    "Name",
+    "City",
+    "State",
+    "Remarks",
+    "Call Type",
+    "Call Alert",
+)
+talkgroup_fields_878_4_00 = (
+    "No.",
+    "Radio ID",
+    "Callsign",
+    "Name",
+    "City",
+    "State",
+    "Country",
+    "Remarks",
+    "Call Type",
+    "Call Alert",
+)
+talkgroup_filename_890 = "DMRTalkGroups.CSV"
+# 578 CPS 1.22 uses the 878 4.00 talkgroup columns
+talkgroup_fields_578_1_22 = talkgroup_fields_878_4_00
 
 channel_fields_578_1_11 = {
     "No.": None,
@@ -242,6 +273,212 @@ channel_fields_878_1_21 = {
     "R5toneBot": "0",
     "R5ToneEot": "0",
 }
+channel_fields_578_1_21 = {
+    "No.": None,
+    "Channel Name": None,
+    "Receive Frequency": None,
+    "Transmit Frequency": None,
+    "Channel Type": None,
+    "Transmit Power": "High",
+    "Band Width": "25K",
+    "CTCSS/DCS Decode": OFF,
+    "CTCSS/DCS Encode": OFF,
+    "Contact": "",
+    "Contact Call Type": "Group Call",
+    "Contact TG/DMR ID": "0",
+    "Radio ID": "",
+    "Busy Lock/TX Permit": "Always",
+    "Squelch Mode": "Carrier",
+    "Optional Signal": OFF,
+    "DTMF ID": "1",
+    "2Tone ID": "1",
+    "5Tone ID": "1",
+    "PTT ID": OFF,
+    "Color Code": "1",
+    "Slot": "1",
+    "Scan List": NONE,
+    "Receive Group List": NONE,
+    "PTT Prohibit": OFF,
+    "Reverse": OFF,
+    "TDMA": OFF,
+    "TDMA Adaptive": OFF,
+    "AES Digital Encryption": "Normal Encryption",
+    "Digital Encryption": OFF,
+    "Call Confirmation": OFF,
+    "Talk Around(Simplex)": OFF,
+    "Work Alone": OFF,
+    "Custom CTCSS": "251.1",
+    "2TONE Decode": "1",
+    "Ranging": OFF,
+    "Simplex": ON,
+    "APRS RX": OFF,
+    "Analog APRS PTT Mode": OFF,
+    "Digital APRS PTT Mode": OFF,
+    "APRS Report Type": OFF,
+    "Digital APRS Report Channel": "1",
+    "Correct Frequency[Hz]": "0",
+    "SMS Confirmation": OFF,
+    "Exclude Channel From Roaming": "0",
+    "DMR MODE": "0",
+    "DataACK Disable": "0",
+    "R5toneBot": "0",
+    "R5ToneEot": "0",
+    "Auto Scan": "0",
+    "Send Talker Alias": "0",
+    "ARC4": "0",
+    "ex_emg_kind": "0",
+}
+# 578 CPS 1.22 (firmware 2.09) renames the contact and color code columns and
+# adds AnaAprsTxPath and TXCC; everything else matches 1.21
+_CHANNEL_RENAMES_578_1_22 = {
+    "Contact": "Contact/TG",
+    "Contact Call Type": "Contact/TG Call Type",
+    "Contact TG/DMR ID": "Contact/TG TG/DMR ID",
+    "Color Code": "Rx Color Code",
+}
+channel_fields_578_1_22 = {
+    _CHANNEL_RENAMES_578_1_22.get(name, name): default
+    for name, default in channel_fields_578_1_21.items()
+}
+channel_fields_578_1_22.update({"AnaAprsTxPath": "0", "TXCC": "1"})
+
+channel_fields_878_4_00 = {
+    "No.": None,
+    "Channel Name": None,
+    "Receive Frequency": None,
+    "Transmit Frequency": None,
+    "Channel Type": None,
+    "Transmit Power": "High",
+    "Band Width": "25K",
+    "CTCSS/DCS Decode": OFF,
+    "CTCSS/DCS Encode": OFF,
+    "Contact": "",
+    "Contact Call Type": "Group Call",
+    "Contact TG/DMR ID": "0",
+    "Radio ID": "",
+    "Busy Lock/TX Permit": "Always",
+    "Squelch Mode": "Carrier",
+    "Optional Signal": OFF,
+    "DTMF ID": "1",
+    "2Tone ID": "1",
+    "5Tone ID": "1",
+    "PTT ID": OFF,
+    "RX Color Code": "1",
+    "Slot": "1",
+    "Scan List": NONE,
+    "Receive Group List": NONE,
+    "PTT Prohibit": OFF,
+    "Reverse": OFF,
+    "Simplex TDMA": OFF,
+    "Slot Suit": OFF,
+    "AES Digital Encryption": "Normal Encryption",
+    "Digital Encryption": OFF,
+    "Call Confirmation": OFF,
+    "Talk Around(Simplex)": OFF,
+    "Work Alone": OFF,
+    "Custom CTCSS": "251.1",
+    "2TONE Decode": "1",
+    "Ranging": OFF,
+    "Through Mode": ON,
+    "APRS RX": OFF,
+    "Analog APRS PTT Mode": OFF,
+    "Digital APRS PTT Mode": OFF,
+    "APRS Report Type": OFF,
+    "Digital APRS Report Channel": "1",
+    "Correct Frequency[Hz]": "0",
+    "SMS Confirmation": OFF,
+    "Exclude channel from roaming": "0",
+    "DMR MODE": "0",
+    "DataACK Disable": "0",
+    "R5toneBot": "0",
+    "R5ToneEot": "0",
+    "Auto Scan": "0",
+    "Ana Aprs Mute": "0",
+    "Send Talker Alias": "0",
+    "AnaAprsTxPath": "0",
+    "ARC4": "0",
+    "ex_emg_kind": "0",
+    "TxCC": "1",
+}
+channel_fields_890_1_05 = {
+    "No.": None,
+    "Channel Name": None,
+    "Receive Frequency": None,
+    "Transmit Frequency": None,
+    "Channel Type": None,
+    "Transmit Power": "High",
+    "Band Width": "25K",
+    "CTCSS/DCS Decode": OFF,
+    "CTCSS/DCS Encode": OFF,
+    "Contact/Talk Group": "",
+    "Contact/Talk Group Call Type": "Group Call",
+    "Contact/Talk Group TG/DMR ID": "0",
+    "Radio ID": "",
+    "Busy Lock/TX Permit": "Always",
+    "Squelch Mode": "Carrier",
+    "Optional Signal": OFF,
+    "DTMF ID": "1",
+    "2Tone ID": "1",
+    "5Tone ID": "1",
+    "PTT ID": OFF,
+    "RX Color Code": "1",
+    "Slot": "1",
+    "Scan List": NONE,
+    "Receive Group List": NONE,
+    "PTT Prohibit": OFF,
+    "Reverse": OFF,
+    "Digital Duplex": OFF,
+    "Slot Suit": OFF,
+    "AES Digital Encryption": "Normal Encryption",
+    "Digital Encryption": OFF,
+    "Call Confirmation": OFF,
+    "Talk Around(Simplex)": OFF,
+    "Work Alone": OFF,
+    "Custom CTCSS": "251.1",
+    "2TONE Decode": "1",
+    "Ranging": OFF,
+    "Idle TX": OFF,
+    "APRS RX": OFF,
+    "Analog APRS PTT Mode": OFF,
+    "Digital APRS PTT Mode": OFF,
+    "APRS Report Type": OFF,
+    "Digital APRS Report Channel": "1",
+    "Correct Frequency[Hz]": "0",
+    "SMS Confirmation": OFF,
+    "Exclude channel from roaming": "0",
+    "DMR MODE": "0",
+    "DataACK Disable": "0",
+    "R5toneBot": "0",
+    "R5ToneEot": "0",
+    "Auto Scan": "0",
+    "Ana APRS Mute": "0",
+    "Send Talker Alias DMR/NX": "0",
+    "AnaAprsTxPath": "0",
+    "ARC4": "0",
+    "ex_emg_kind": "0",
+    "Rpga_Mdc": "0",
+    "DisturEn": "0",
+    "DisturFreq": "13",
+    "dmr_crc_ignore": "0",
+    "compand": "0",
+    "tx_talkalaes": "0",
+    "dup_call": "0",
+    "tx_int": "0",
+    "BtRxState": "0",
+    "idle_tx": "0",
+    "nxdn_wn": "1",
+    "NxdnRpga": "0",
+    "nxdnSqCon": "0",
+    "NxdnTxBusy": "0",
+    "NxDnPttId": "0",
+    "EnRan": "0",
+    "DeRan": "0",
+    "NxdnEncry": "0",
+    "NxdnGroupId": "255",
+    "NxdnIdNum": "0",
+    "NxdnStateNum": "0",
+    "txcc": "1",
+}
 channel_filename = "Channel.CSV"
 
 scanlist_fields_578_1_11 = {
@@ -278,6 +515,18 @@ scanlist_fields_868_1_39 = {
     "Dropout Delay Time[s]": "3.1",
     "Dwell Time[s]": "3.1",
 }
+scanlist_fields_890_1_05 = dict(
+    scanlist_fields_578_1_11,
+    **{
+        "Priority Channel Select": OFF,
+        "Priority Channel 1": "",
+        "Priority Channel 2": "",
+        "Look Back Time A[s]": "1.5",
+        "Look Back Time B[s]": "2.5",
+        "Dropout Delay Time[s]": "2.9",
+        "Dwell Time[s]": "2.9",
+    },
+)
 scanlist_filename = "ScanList.CSV"
 
 zone_fields_578_1_11 = {
@@ -300,7 +549,10 @@ zone_fields_868_1_39 = {
     "A Channel": None,
     "B Channel": None,
 }
+# CPS 578 1.21 / 878 4.00 / 890 1.05 export this column with a trailing space
+zone_fields_578_1_21 = dict(zone_fields_578_1_11, **{"Zone Hide ": "0"})
 zone_filename = "Zone.CSV"
+zone_filename_890 = "DMRZone.CSV"
 
 SUPPORTED_RADIOS = {
     "578_1_11": dict(
@@ -353,19 +605,106 @@ SUPPORTED_RADIOS = {
         replace_field_names={},
         remove_fields=[],
     ),
+    "578_1_21": dict(
+        version="1.21",
+        expand_members=True,
+        frequency_range=(COMMERCIAL_VHF, AMATEUR_220, COMMERCIAL_UHF),
+        channel=channel_fields_578_1_21,
+        channel_filename=channel_filename,
+        scanlist=scanlist_fields_578_1_11,
+        scanlist_filename=scanlist_filename,
+        zone=zone_fields_578_1_21,
+        zone_filename=zone_filename,
+        talkgroup=talkgroup_fields_578_1_21,
+        talkgroup_filename=talkgroup_filename_578_1_11,
+        replace_field_names={
+            "Through Mode": "Simplex",
+        },
+        remove_fields=[],
+    ),
+    "578_1_22": dict(
+        version="1.22",
+        expand_members=True,
+        frequency_range=(COMMERCIAL_VHF, AMATEUR_220, COMMERCIAL_UHF),
+        channel=channel_fields_578_1_22,
+        channel_filename=channel_filename,
+        scanlist=scanlist_fields_578_1_11,
+        scanlist_filename=scanlist_filename,
+        zone=zone_fields_578_1_21,
+        zone_filename=zone_filename,
+        talkgroup=talkgroup_fields_578_1_22,
+        talkgroup_filename=talkgroup_filename_578_1_11,
+        tx_color_code_field="TXCC",
+        replace_field_names={
+            "Through Mode": "Simplex",
+            **_CHANNEL_RENAMES_578_1_22,
+        },
+        remove_fields=[],
+    ),
+    "878_4_00": dict(
+        version="4.00",
+        expand_members=True,
+        frequency_range=(COMMERCIAL_VHF, COMMERCIAL_UHF),
+        channel=channel_fields_878_4_00,
+        channel_filename=channel_filename,
+        scanlist=scanlist_fields_578_1_11,
+        scanlist_filename=scanlist_filename,
+        zone=zone_fields_578_1_21,
+        zone_filename=zone_filename,
+        talkgroup=talkgroup_fields_878_4_00,
+        talkgroup_filename=talkgroup_filename,
+        tx_color_code_field="TxCC",
+        replace_field_names={
+            "Color Code": "RX Color Code",
+        },
+        remove_fields=[],
+    ),
+    "890_1_05": dict(
+        version="1.05",
+        expand_members=True,
+        frequency_range=(COMMERCIAL_VHF, COMMERCIAL_UHF),
+        channel=channel_fields_890_1_05,
+        channel_filename=channel_filename,
+        scanlist=scanlist_fields_890_1_05,
+        scanlist_filename=scanlist_filename,
+        zone=zone_fields_578_1_21,
+        zone_filename=zone_filename_890,
+        talkgroup=talkgroup_fields_878_4_00,
+        talkgroup_filename=talkgroup_filename_890,
+        tx_color_code_field="txcc",
+        replace_field_names={
+            "Color Code": "RX Color Code",
+            "Contact": "Contact/Talk Group",
+            "Contact Call Type": "Contact/Talk Group Call Type",
+            "Contact TG/DMR ID": "Contact/Talk Group TG/DMR ID",
+        },
+        remove_fields=["Through Mode"],
+    ),
 }
+# The 890 CPS 1.03 and 1.05 channel exports are identical
+SUPPORTED_RADIOS["890_1_03"] = SUPPORTED_RADIOS["890_1_05"]
 
 DEFAULT_SUPPORTED_RADIOS = ("578_1_11", "868_1_39", "878_1_21")
 
 
-def Talkgroup_to_dict(index, talkgroup):
-    return {
+def Talkgroup_to_dict(index, talkgroup, metadata=None, fields=None):
+    """
+    :param metadata: callable(Talkgroup) -> dict of optional extra columns
+    :param fields: the model's talkgroup columns; metadata columns the model
+        doesn't have (e.g. Country on the 578) are left out
+    """
+    d = {
         "No.": str(index + 1),
         "Radio ID": str(talkgroup.dmrid),
         "Name": talkgroup.name,
         "Call Type": str(talkgroup.kind) + " Call",
         "Call Alert": NONE,
     }
+    if metadata is not None:
+        d.update(
+            (k, v) for k, v in metadata(talkgroup).items() if fields is None or k in fields
+        )
+    return d
 
 
 def Talkgroup_to_channel_detail(talkgroup):
@@ -463,7 +802,11 @@ def ScanList_to_dict(index, scanlist, expand_members):
     return d
 
 
-def Codeplug_to_anytone_csv(cp, output_dir, models=None):
+def Codeplug_to_anytone_csv(cp, output_dir, models=None, talkgroup_metadata=None):
+    """
+    :param talkgroup_metadata: callable(Talkgroup) -> dict of extra talkgroup
+        columns (City, State, Country, Remarks...) for models that have them
+    """
     if models is None:
         models = tuple(DEFAULT_SUPPORTED_RADIOS)
     for model_id in models:
@@ -472,25 +815,41 @@ def Codeplug_to_anytone_csv(cp, output_dir, models=None):
         model = SUPPORTED_RADIOS[model_id]
         # filter down to supported frequency ranges
         mcp = cp.filter(ranges=model["frequency_range"])
+        tg_fields = model["talkgroup"]
         with (radio_dir / model["talkgroup_filename"]).open("w", newline="") as f:
-            csvw = csv.DictWriter(f, model["talkgroup"])
+            csvw = csv.DictWriter(f, tg_fields)
             csvw.writeheader()
             for ix, tg in enumerate(
                 uniquify_contacts(mcp.contacts, ignore_timeslot=True)
             ):
-                csvw.writerow(Talkgroup_to_dict(ix, tg))
+                d = dict.fromkeys(tg_fields, "")
+                d.update(
+                    Talkgroup_to_dict(
+                        ix,
+                        tg,
+                        metadata=talkgroup_metadata if len(tg_fields) > 5 else None,
+                        fields=tg_fields,
+                    )
+                )
+                csvw.writerow(d)
         with (radio_dir / model["channel_filename"]).open("w", newline="") as f:
             csvw = csv.DictWriter(f, tuple(model["channel"].keys()))
             csvw.writeheader()
             for ix, channel in enumerate(mcp.channels):
                 d = model["channel"].copy()
                 d.update(Channel_to_dict(ix, channel, mcp))
-                csvw.writerow(replace_field_names(remove_fields(d, model), model))
+                d = replace_field_names(remove_fields(d, model), model)
+                tx_cc_field = model.get("tx_color_code_field")
+                if tx_cc_field and isinstance(channel, DigitalChannel):
+                    d[tx_cc_field] = str(channel.color_code)
+                csvw.writerow(d)
         with (radio_dir / model["zone_filename"]).open("w", newline="") as f:
             csvw = csv.DictWriter(f, tuple(model["zone"].keys()))
             csvw.writeheader()
             for ix, zone in enumerate(mcp.zones):
-                csvw.writerow(Zone_to_dict(ix, zone, model["expand_members"]))
+                d = model["zone"].copy()
+                d.update(Zone_to_dict(ix, zone, model["expand_members"]))
+                csvw.writerow(d)
         with (radio_dir / model["scanlist_filename"]).open("w", newline="") as f:
             csvw = csv.DictWriter(f, tuple(model["scanlist"].keys()))
             csvw.writeheader()

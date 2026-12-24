@@ -7,6 +7,7 @@ import pytest
 
 from dzcb import k7abd
 from dzcb import repeaterbook
+from dzcb.recipe import CodeplugRecipe
 
 
 def rpt(callsign, lat, lon, freq="146.94000", analog="Yes", field="FM Analog"):
@@ -130,6 +131,48 @@ def test_analog_criteria_matches_either_field(field):
     assert repeaterbook.matches_criteria(rpt("D", 47.6, -122.3, analog="No"), {"Analog": ""})
 
 
+def test_exclusive_zones_do_not_overlap(monkeypatch, tmp_path):
+    repeaters = [
+        rpt("SEA", 47.61, -122.33),  # Seattle
+        rpt("BEL", 47.61, -122.20),  # Bellevue, ~6 mi from Seattle
+        rpt("TAC", 47.25, -122.44),  # Tacoma
+        rpt("FED", 47.32, -122.31),  # Federal Way, between the two centers, nearer Tacoma
+        rpt("DMR", 47.60, -122.32, analog="No"),
+        rpt("NEW", 47.60, -122.31, field="Analog Capable"),
+    ]
+    monkeypatch.setattr(repeaterbook, "iter_cached_repeaters", lambda states: iter(repeaters))
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Analog,Exclusive",
+        "Seattle,47.61,-122.33,40,miles,2m,Yes,Yes",
+        "Tacoma,47.25,-122.44,40,miles,2m,Yes,Yes",
+        "Overlap,47.61,-122.33,40,miles,2m,,",
+    ]
+    assert repeaterbook.zones_to_k7abd(prox, tmp_path, states=["Washington"]) == 3
+    seattle = read_zone(tmp_path / "Analog__Seattle.csv")
+    tacoma = read_zone(tmp_path / "Analog__Tacoma.csv")
+    overlap = read_zone(tmp_path / "Analog__Overlap.csv")
+    assert set(seattle) == {"SEA", "BEL", "NEW"}
+    assert set(tacoma) == {"TAC", "FED"}
+    # non-exclusive zones still include everything in range, any mode
+    assert set(overlap) == {"SEA", "BEL", "TAC", "FED", "DMR", "NEW"}
+
+
+def test_exclusive_zones_only_compete_when_criteria_match(monkeypatch, tmp_path):
+    repeaters = [
+        rpt("VHF", 47.61, -122.33, freq="146.960"),
+        rpt("UHF", 47.61, -122.33, freq="444.550"),
+    ]
+    monkeypatch.setattr(repeaterbook, "iter_cached_repeaters", lambda states: iter(repeaters))
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Exclusive",
+        "Sea VHF,47.61,-122.33,25,miles,2m,Yes",
+        "Sea UHF,47.61,-122.33,25,miles,70cm,Yes",
+    ]
+    repeaterbook.zones_to_k7abd(prox, tmp_path, states=["Washington"])
+    assert read_zone(tmp_path / "Analog__Sea-VHF.csv") == ["VHF"]
+    assert read_zone(tmp_path / "Analog__Sea-UHF.csv") == ["UHF"]
+
+
 def read_zone(path):
     import csv
 
@@ -205,6 +248,17 @@ def test_exports_dedupe_and_filter_states(tmp_path, no_rb_env):
     assert calls == ["XX1AAA", "XX1CCC"]
 
 
+def test_exports_keep_same_frequency_at_two_sites(tmp_path, no_rb_env):
+    write_export(
+        tmp_path / "all.csv",
+        export_row("XX1AAA", "145.390000", 47.58, -117.30),
+        export_row("XX1AAA", "145.390000", 46.13, -119.87),
+        export_row("XX1AAA", "145.39", 47.5801, -117.2999),
+    )
+    sites = [(r["Lat"], r["Long"]) for r in repeaterbook.iter_export_repeaters(tmp_path)]
+    assert len(sites) == 2
+
+
 def test_export_without_coordinates_refused(tmp_path, no_rb_env):
     (tmp_path / "chirp.csv").write_text("Location,Name,Frequency\n1,X,146.52\n")
     with pytest.raises(repeaterbook.RepeaterbookError, match="Latitude, Longitude"):
@@ -226,16 +280,6 @@ def test_exports_province_code_matches_state_column(tmp_path, no_rb_env):
     write_export(tmp_path / "a.csv", export_row("VE7AAA", "146.940000", 49.2, -123.1, state="BC"))
     calls = [r["Callsign"] for r in repeaterbook.iter_export_repeaters(tmp_path, states=["BC"])]
     assert calls == ["VE7AAA"]
-
-
-def test_exports_keep_same_frequency_at_two_sites(tmp_path, no_rb_env):
-    write_export(
-        tmp_path / "all.csv",
-        export_row("XX1AAA", "145.390000", 47.58, -117.30),
-        export_row("XX1AAA", "145.390000", 46.13, -119.87),
-        export_row("XX1AAA", "145.39", 47.5801, -117.2999),
-    )
-    assert len(list(repeaterbook.iter_export_repeaters(tmp_path))) == 2
 
 
 def test_export_without_analog_column_warns(monkeypatch, tmp_path, no_rb_env, caplog):
@@ -320,3 +364,205 @@ def test_empty_or_missing_exports_skip_zones(tmp_path, no_rb_env, make):
     prox = ["Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm)", "Here,47.6,-122.3,25,miles,70cm"]
     assert repeaterbook.zones_to_k7abd(prox, out, states=["WA"], exports=exports) == 0
     assert list(out.iterdir()) == []
+
+
+def test_repeater_score():
+    assert repeaterbook.repeater_score({}) == 0
+    assert repeaterbook.repeater_score({"Wide Area": "Yes", "ARES": "Yes"}) == 4
+    assert repeaterbook.repeater_score({"EchoLink Node": "123", "IRLP Node": "4"}) == 3
+    assert repeaterbook.repeater_score({"ARES": "No", "AllStar Node": "0"}) == 0
+
+
+def lr(call, lat, freq="146.94", **flags):
+    return dict({"Callsign": call, "Frequency": freq, "Lat": str(lat), "Long": "-122.3"}, **flags)
+
+
+def test_lead_order_puts_best_first_then_distance():
+    near, mid, far, farther = (
+        lr("NEAR", 47.60),
+        lr("MID", 47.65, ARES="Yes"),
+        lr("FAR", 47.70, **{"Wide Area": "Yes", "EchoLink Node": "1"}),
+        lr("FARTHER", 47.75, ARES="Yes"),
+    )
+    order = [near, mid, far, farther]
+    center = (47.60, -122.3)
+    assert [r["Callsign"] for r in repeaterbook.lead_order(order, 2, center=center)] == [
+        "FAR", "MID", "NEAR", "FARTHER",
+    ]
+    assert repeaterbook.lead_order(order, 0) == order
+    # never promotes repeaters with no score
+    assert [r["Callsign"] for r in repeaterbook.lead_order([near, mid], 2)] == ["MID", "NEAR"]
+
+
+def test_lead_distance_penalty():
+    close = lr("CLOSE", 47.61, **{"Wide Area": "Yes", "EchoLink Node": "1"})
+    remote = lr("REMOTE", 47.95, **{"Wide Area": "Yes", "EchoLink Node": "1", "ARES": "Yes", "RACES": "Yes"})
+    ordered = repeaterbook.lead_order([close, remote], 1, center=(47.60, -122.3))
+    assert ordered[0]["Callsign"] == "CLOSE"  # ~24 mi costs REMOTE more than its 2 flags
+
+
+def test_lead_bands_and_one_per_site():
+    wide = {"Wide Area": "Yes"}
+    a2m = lr("SITE", 47.6, "146.90", **wide)
+    a70 = lr("SITE", 47.6, "443.55", **wide)
+    a125 = lr("OTHER", 47.6, "224.10", **{"Wide Area": "Yes", "ARES": "Yes"})
+    b70 = lr("NEXT", 47.7, "444.00", **wide)
+    bands = repeaterbook._bands("2m;70cm")
+    ordered = repeaterbook.lead_order([a125, a2m, a70, b70], 2, center=(47.6, -122.3), bands=bands)
+    assert [(r["Callsign"], r["Frequency"]) for r in ordered[:2]] == [("SITE", "146.90"), ("NEXT", "444.00")]
+
+
+def test_pins_first_from_zone_pool_or_definition(caplog):
+    inzone = lr("INZONE", 47.6, "147.00")
+    scored = lr("SCORED", 47.6, "146.80", **{"Wide Area": "Yes"})
+    faraway = lr("FARAWAY", 49.0, "146.90")
+    pins = [
+        {"Callsign": "faraway", "Frequency": "146.9"},
+        {"Callsign": "INZONE", "Frequency": "147.000"},
+        {"Callsign": "XX1DEF", "Frequency": "145.11", "Input Frequency": "144.51", "PL Tone": "103.5", "City": "Here"},
+        {"Callsign": "XX1GONE", "Frequency": "145.13"},
+    ]
+    ordered = repeaterbook.lead_order([scored, inzone], 2, pins=pins, pool=[faraway])
+    assert [r["Callsign"] for r in ordered] == ["FARAWAY", "INZONE", "XX1DEF", "SCORED"]
+    defined = ordered[2]
+    row = repeaterbook.repeater_to_k7abd_row(defined, "Z")
+    assert (row[k7abd.TX_FREQ], row[k7abd.CTCSS_ENCODE], row[k7abd.CTCSS_DECODE]) == ("144.51", "103.5", k7abd.OFF)
+    assert "XX1GONE" in caplog.text
+
+
+def test_load_leads():
+    leads = repeaterbook.load_leads([
+        "Zone Name,Callsign,Frequency,Input Frequency",
+        "R6,WX1AAA,146.9,",
+        "RT-1,WX1AAA,146.9,",
+        "R6,WX1BBB,147.0,147.6",
+        ",,,",
+    ])
+    assert [p["Callsign"] for p in leads["R6"]] == ["WX1AAA", "WX1BBB"]
+    assert list(leads) == ["R6", "RT-1"]
+
+
+def test_lead_column_in_zones(tmp_path, no_rb_env):
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    rows = [
+        export_row("XX1NER", "444.000000", 47.61, -122.33),
+        export_row("XX1FAR", "443.000000", 47.80, -122.33),
+    ]
+    rows[1] = rows[1].replace(",Yes,,0,,0,,", ",Yes,,0,,0,Yes,")  # Wide Area = Yes
+    write_export(exports / "r.csv", *rows)
+    out = tmp_path / "out"
+    out.mkdir()
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Lead",
+        "Here,47.61,-122.33,30,miles,70cm,1",
+    ]
+    repeaterbook.zones_to_k7abd(prox, out, states=["WA"], exports=exports)
+    assert read_zone(out / "Analog__Here.csv") == ["XX1FAR", "XX1NER"]
+
+
+def test_route_zones_keep_export_order(tmp_path, no_rb_env):
+    exports = tmp_path / "exports"
+    (exports / "routes").mkdir(parents=True)
+    write_export(
+        exports / "routes" / "hwy-wa.csv",
+        export_row("XX1NTH", "146.740000", 48.9, -122.4),
+        export_row("XX1SIX", "53.330000", 48.0, -122.3),
+        export_row("XX1DIG", "440.925000", 47.9, -122.3, analog=""),
+        export_row("XX1STH", "145.370000", 45.6, -122.4),
+    )
+    write_export(
+        exports / "routes" / "hwy-or.csv",
+        export_row("XX1STH", "145.370000", 45.6, -122.4, state="OR"),
+        export_row("XX1ORE", "147.000000", 45.0, -122.9, state="OR"),
+    )
+    write_export(
+        exports / "routes" / "other.csv",
+        export_row("XX1PIN", "146.900000", 47.4, -120.5),
+    )
+    routes = [
+        "Zone Name,Export,Band(2m;1.25m;70cm),Analog",
+        "Hwy N-S,routes/hwy-wa.csv,2m;1.25m;70cm,Yes",
+        "Hwy N-S,routes/hwy-or.csv,2m;1.25m;70cm,Yes",
+        "Hwy N-S,routes/hwy-id.csv,2m;1.25m;70cm,Yes",
+        "Other,routes/other.csv,2m,Yes",
+        "Missing,routes/none.csv,2m,Yes",
+    ]
+    leads = {"Hwy N-S": [{"Callsign": "XX1PIN", "Frequency": "146.9"}]}
+    out = tmp_path / "out"
+    out.mkdir()
+    assert repeaterbook.route_zones_to_k7abd(
+        routes, out, exports, states=["WA", "OR"], leads=leads
+    ) == 2
+    # pin first (from another route's export), then WA then OR in order, no duplicates
+    assert read_zone(out / "Analog__Hwy-N-S.csv") == ["XX1PIN", "XX1NTH", "XX1STH", "XX1ORE"]
+    assert not (out / "Analog__Missing.csv").exists()
+    # route exports in a subfolder stay out of the proximity pool
+    assert list(repeaterbook.iter_export_repeaters(exports)) == []
+
+
+def test_exclusive_zone_needs_center_and_radius(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        repeaterbook, "iter_cached_repeaters", lambda states: iter([rpt("A", 47.6, -122.3)])
+    )
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Exclusive",
+        "Everything,,,,miles,2m,Yes",
+    ]
+    with pytest.raises(repeaterbook.RepeaterbookError, match="Everything.*Lat, Long, Distance"):
+        repeaterbook.zones_to_k7abd(prox, tmp_path, states=["Washington"])
+
+
+def test_pinned_lead_without_city(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        repeaterbook, "iter_cached_repeaters", lambda states: iter([rpt("A", 47.6, -122.3)])
+    )
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm)",
+        "Here,47.6,-122.3,10,miles,2m",
+    ]
+    leads = repeaterbook.load_leads(
+        ["Zone Name,Callsign,Frequency,Input Frequency", "Here,XX1NEW,146.7,146.1"]
+    )
+    repeaterbook.zones_to_k7abd(prox, tmp_path, states=["Washington"], leads=leads)
+    assert read_zone(tmp_path / "Analog__Here.csv") == ["XX1NEW", "A"]
+
+
+def test_lead_bands_skip_non_amateur_frequency():
+    ham = dict(rpt("HAM", 47.6, -122.3), **{"Wide Area": "Yes"})
+    gmrs = dict(rpt("GMRS", 47.6, -122.3, freq="462.550"), **{"Wide Area": "Yes"})
+    bands = repeaterbook._bands("2m")
+    assert repeaterbook.lead_order([gmrs, ham], lead=1, bands=bands) == [ham, gmrs]
+
+
+def test_route_zone_keeps_same_frequency_at_two_sites(tmp_path, no_rb_env):
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    north = export_row("XX1TWO", "146.960000", 48.5, -122.3)
+    south = export_row("XX1TWO", "146.960000", 46.0, -122.9)
+    write_export(exports / "a.csv", north, south)
+    write_export(exports / "b.csv", south)
+    out = tmp_path / "out"
+    out.mkdir()
+    routes = ["Zone Name,Export,Band(2m;1.25m;70cm)", "Hwy,a.csv,2m", "Hwy,b.csv,2m"]
+    repeaterbook.route_zones_to_k7abd(routes, out, exports)
+    assert read_zone(out / "Analog__Hwy.csv") == ["XX1TWO", "XX1TWO"]
+
+
+def test_recipe_routes_find_exports_in_environment(monkeypatch, tmp_path, no_rb_env, caplog):
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    write_export(exports / "hwy.csv", export_row("XX1HWY", "146.960000", 48.5, -122.3))
+    routes = tmp_path / "routes.csv"
+    routes.write_text("Zone Name,Export,Band(2m;1.25m;70cm)\nHwy,hwy.csv,2m\n")
+
+    def build(name):
+        CodeplugRecipe(
+            source_repeaterbook_routes=routes, repeaterbook_states=["WA"]
+        ).generate(tmp_path / name)
+        return tmp_path / name / "cache" / "Analog__Hwy.csv"
+
+    assert not build("without").exists()
+    assert "Skipping RepeaterBook route zones" in caplog.text
+    monkeypatch.setenv(repeaterbook.REPEATERBOOK_EXPORTS_ENV, str(exports))
+    assert read_zone(build("with")) == ["XX1HWY"]

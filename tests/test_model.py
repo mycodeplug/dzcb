@@ -244,3 +244,48 @@ def test_lookup_table_regen(complex_codeplug):
     new_cp = complex_codeplug.filter()
     assert new_cp._lookup_table is None
     assert complex_codeplug._lookup_table is not None
+
+
+def _same_rf_codeplug():
+    """Two zones whose repeaters share RF settings but not names."""
+    portland = dzcb.model.AnalogChannel(
+        name="K7RPT Cedar Mill", frequency=147.38, offset=0.6, tone_decode="100.0"
+    )
+    spokane = dzcb.model.AnalogChannel(
+        name="N7WRQ Spokane Mica", frequency=147.38, offset=0.6, tone_decode="100.0"
+    )
+    assert portland == spokane
+    return dzcb.model.Codeplug(
+        channels=[portland, spokane],
+        zones=[
+            dzcb.model.Zone(name="Portland", channels_a=[portland], channels_b=[portland]),
+            dzcb.model.Zone(name="Spokane", channels_a=[spokane], channels_b=[spokane]),
+        ],
+    )
+
+
+def _zone_member_names(cp):
+    return {z.name: [ch.name for ch in z.unique_channels] for z in cp.zones}
+
+
+def test_prune_keeps_same_rf_channels_in_their_own_zones():
+    cp = _same_rf_codeplug().filter(order=dzcb.model.Ordering(zones=["Spokane"]))
+    assert _zone_member_names(cp) == {
+        "Spokane": ["N7WRQ Spokane Mica"],
+        "Portland": ["K7RPT Cedar Mill"],
+    }
+
+
+def test_prune_follows_renamed_channels():
+    cp = _same_rf_codeplug().filter(
+        replacements=dzcb.model.Replacements(channels=[("Spokane ", "")])
+    )
+    assert _zone_member_names(cp) == {
+        "Portland": ["K7RPT Cedar Mill"],
+        "Spokane": ["N7WRQ Mica"],
+    }
+
+
+def test_prune_drops_excluded_channel_not_its_same_rf_twin():
+    cp = _same_rf_codeplug().filter(exclude=dzcb.model.Ordering(channels=["K7RPT"]))
+    assert _zone_member_names(cp) == {"Spokane": ["N7WRQ Spokane Mica"]}

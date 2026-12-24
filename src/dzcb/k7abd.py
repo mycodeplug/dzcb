@@ -27,6 +27,7 @@ from pathlib import Path
 import attr
 
 from dzcb.model import (
+    AdmitCriteria,
     AnalogChannel,
     Codeplug,
     Contact,
@@ -54,6 +55,7 @@ TX_FREQ = "TX Freq"
 CTCSS_DECODE = "CTCSS Decode"
 CTCSS_ENCODE = "CTCSS Encode"
 TX_PROHIBIT = "TX Prohibit"
+TX_PERMIT = "TX Permit"
 ANALOG_CSV_FIELDS = [
     ZONE,
     CHANNEL_NAME,
@@ -125,6 +127,11 @@ def Codeplug_from_zone_dicts(zone_dicts):
             # unique suffix
             while all_channels.get(ch.short_name) not in (ch, None):
                 ch = attr.evolve(ch, dedup_key=ch._dedup_key + 1)
+            stored_ch = all_channels.get(ch.short_name)
+            if stored_ch is not None:
+                # the same channel in another zone: only one copy is kept in
+                # Codeplug.channels, so share its identity with the others
+                ch = attr.evolve(ch, uid=stored_ch._uid)
             all_channels[ch.short_name] = ch
             updated_channels.append(ch)
         scanlists.append(attr.evolve(zscanlist, channels=updated_channels))
@@ -163,6 +170,12 @@ def Analog_from_csv(analog_repeaters_csv):
             tone_decode = (
                 r[CTCSS_DECODE] if r[CTCSS_DECODE].lower() not in ("off", "") else None
             )
+            rx_only = (r.get(TX_PROHIBIT) or "").strip().lower() in (
+                "on",
+                "yes",
+                "true",
+                "1",
+            )
             zones.setdefault(zname, []).append(
                 AnalogChannel(
                     name=name,
@@ -173,6 +186,7 @@ def Analog_from_csv(analog_repeaters_csv):
                     tone_decode=tone_decode,
                     power=power,
                     bandwidth=bandwidth,
+                    rx_only=rx_only,
                 )
             )
         except ValueError as ve:
@@ -240,6 +254,28 @@ def DigitalRepeaters_from_k7abd_csv(digital_repeaters_csv, talkgroups_by_name):
         yield repeater
 
 
+def _admit_criteria(tx_permit, channel_name):
+    """
+    Convert a "TX Permit" cell to AdmitCriteria, ignoring case and extra spaces.
+
+    A missing column or blank cell means "Same Color Code". So does an unknown
+    value, with a warning.
+    """
+    value = (tx_permit or "").strip()
+    if not value:
+        return AdmitCriteria.SAME_COLOR
+    for criteria in AdmitCriteria:
+        if criteria.value.lower() == value.lower():
+            return criteria
+    logger.warning(
+        "%r has unknown TX Permit %r. Using %r.",
+        channel_name,
+        tx_permit,
+        AdmitCriteria.SAME_COLOR.value,
+    )
+    return AdmitCriteria.SAME_COLOR
+
+
 def DigitalChannels_from_k7abd_csv(digital_others_csv, talkgroups_by_name):
     """
     read a Digital-Others files and yield DigitalChannel
@@ -259,6 +295,7 @@ def DigitalChannels_from_k7abd_csv(digital_others_csv, talkgroups_by_name):
         color_code = r.pop("Color Code")
         power = r.pop("Power")
         tg_name = r.pop("Talk Group")
+        admit_criteria = _admit_criteria(r.pop(TX_PERMIT, None), name)
         try:
             talkgroup = Talkgroup.from_contact(
                 talkgroups_by_name[tg_name],
@@ -281,6 +318,7 @@ def DigitalChannels_from_k7abd_csv(digital_others_csv, talkgroups_by_name):
                 color_code=color_code,
                 power=power,
                 talkgroup=talkgroup,
+                admit_criteria=admit_criteria,
             )
         )
     return zones
@@ -300,20 +338,36 @@ def _log_zones_channels(in_zones, log_filename=None, level=logging.DEBUG):
     )
 
 
-def update_zones_channels(zones_dict, in_zones, log_filename=None):
+def update_zones_channels(zones_dict, in_zones, log_filename=None, merge=False):
     """
     Update `zones_dict` with the contents of `in_zones`
 
     :param log_filename: used for logging only
+    :param merge: append channels to an existing zone of the same name
+        instead of adding a renamed copy (e.g. an analog and a digital file
+        contributing to one mixed zone), skipping channels it already has
     """
     _log_zones_channels(in_zones, log_filename)
     for zname, zchannels in in_zones.items():
+        if merge and zname in zones_dict:
+            # Channel equality ignores the name, so compare that too
+            merged = list(zones_dict[zname])
+            seen = {(ch.name, ch) for ch in merged}
+            for ch in zchannels:
+                if (ch.name, ch) not in seen:
+                    seen.add((ch.name, ch))
+                    merged.append(ch)
+            zones_dict[zname] = tuple(merged)
+            continue
         zones_dict[unique_name(zname, zones_dict)] = zchannels
 
 
-def Codeplug_from_k7abd(input_dir):
+def Codeplug_from_k7abd(input_dir, merge_zones=False):
     """
     :param input_dir: directory on the filesystem containing K7ABD ACB files
+    :param merge_zones: combine zones of the same name from different files into
+        one zone, in load order (Analog, Digital-Others, Digital-Repeaters files,
+        each sorted by name); otherwise later ones get a numbered name
     :return: Codeplug
     """
     d = Path(input_dir)
@@ -327,7 +381,10 @@ def Codeplug_from_k7abd(input_dir):
         )
     for p in sorted(d.glob("Analog__*.csv")):
         update_zones_channels(
-            zones, Analog_from_csv(p.read_text().splitlines()), log_filename=p
+            zones,
+            Analog_from_csv(p.read_text().splitlines()),
+            log_filename=p,
+            merge=merge_zones,
         )
         total_files += 1
     for p in sorted(d.glob("Talkgroups__*.csv")):
@@ -343,6 +400,7 @@ def Codeplug_from_k7abd(input_dir):
                 p.read_text().splitlines(), all_talkgroups_by_name
             ),
             log_filename=p,
+            merge=merge_zones,
         )
         total_files += 1
     for p in sorted(d.glob("Digital-Repeaters__*.csv")):
@@ -361,6 +419,7 @@ def Codeplug_from_k7abd(input_dir):
                 )
             },
             log_filename=p,
+            merge=merge_zones,
         )
         total_files += 1
     _log_zones_channels(
