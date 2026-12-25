@@ -265,6 +265,8 @@ class CodeplugRecipe:
 
     :param anytone_talkgroup_metadata: if True, fill the State, Country and Remarks
         talkgroup columns (newer CPS formats) using the Brandmeister talkgroup list.
+    :param anytone_gps_roaming: if True, write GPSRoaming.CSV from proximity zones
+        marked Roam=Yes (newer CPS formats).
 
     :param output_dmrconfig: if True, target all default dmrconfig templates.
         Otherwise a sequence of Path to dmrconfig template conf files is expected.
@@ -338,6 +340,7 @@ class CodeplugRecipe:
     anytone_talkgroup_metadata = attr.ib(
         default=False, validator=required_bool, converter=bool
     )
+    anytone_gps_roaming = attr.ib(default=False, validator=required_bool, converter=bool)
 
     # additional options
     repeaterbook_states = attr.ib(default=dzcb.repeaterbook.REPEATERBOOK_DEFAULT_STATES)
@@ -358,6 +361,7 @@ class CodeplugRecipe:
     _ordering = attr.ib(default=None, init=False)
     _replacements = attr.ib(default=None, init=False)
     _scanlists = attr.ib(default=None, init=False)
+    _gps_roaming = attr.ib(factory=list, init=False)
     _codeplug = attr.ib(default=None, init=False)
     _codeplug_expanded = attr.ib(default=None, init=False)
 
@@ -495,6 +499,7 @@ class CodeplugRecipe:
                 name_format=self.repeaterbook_name_format,
                 exports=self.repeaterbook_exports,
                 leads=self._repeaterbook_leads(),
+                gps_roaming=self._gps_roaming,
             )
 
     def repeaterbook_routes(self):
@@ -606,6 +611,7 @@ class CodeplugRecipe:
                 if self.anytone_talkgroup_metadata
                 else None
             ),
+            gps_roaming=self._gps_roaming if self.anytone_gps_roaming else None,
         )
 
     @staticmethod

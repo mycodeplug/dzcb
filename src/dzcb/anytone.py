@@ -554,6 +554,24 @@ zone_fields_578_1_21 = dict(zone_fields_578_1_11, **{"Zone Hide ": "0"})
 zone_filename = "Zone.CSV"
 zone_filename_890 = "DMRZone.CSV"
 
+gps_roaming_fields = (
+    "OnOff",
+    "Zone",
+    "Latitude Degree",
+    "North or South",
+    "Longtitude Degree",
+    "East or West",
+    "Latitude Minute",
+    "Latitude Minute1",
+    "Longtitude Minute",
+    "Longtitude Minute1",
+    "Radius(Meter)",
+)
+gps_roaming_filename = "GPSRoaming.CSV"
+# CPS always exports 32 rows. The 578 and 890 only use the first 16 and fill the
+# rest with 0xFF; the 878 uses all 32 and marks empty rows with zone 255.
+GPS_ROAMING_ROWS = 32
+
 SUPPORTED_RADIOS = {
     "578_1_11": dict(
         version="1.11",
@@ -617,6 +635,7 @@ SUPPORTED_RADIOS = {
         zone_filename=zone_filename,
         talkgroup=talkgroup_fields_578_1_21,
         talkgroup_filename=talkgroup_filename_578_1_11,
+        gps_roaming=True,
         replace_field_names={
             "Through Mode": "Simplex",
         },
@@ -634,6 +653,8 @@ SUPPORTED_RADIOS = {
         zone_filename=zone_filename,
         talkgroup=talkgroup_fields_578_1_22,
         talkgroup_filename=talkgroup_filename_578_1_11,
+        gps_roaming=True,
+        gps_roaming_slots=16,
         tx_color_code_field="TXCC",
         replace_field_names={
             "Through Mode": "Simplex",
@@ -653,6 +674,8 @@ SUPPORTED_RADIOS = {
         zone_filename=zone_filename,
         talkgroup=talkgroup_fields_878_4_00,
         talkgroup_filename=talkgroup_filename,
+        gps_roaming=True,
+        gps_roaming_empty_zone="255",
         tx_color_code_field="TxCC",
         replace_field_names={
             "Color Code": "RX Color Code",
@@ -671,6 +694,8 @@ SUPPORTED_RADIOS = {
         zone_filename=zone_filename_890,
         talkgroup=talkgroup_fields_878_4_00,
         talkgroup_filename=talkgroup_filename_890,
+        gps_roaming=True,
+        gps_roaming_slots=16,
         tx_color_code_field="txcc",
         replace_field_names={
             "Color Code": "RX Color Code",
@@ -802,10 +827,121 @@ def ScanList_to_dict(index, scanlist, expand_members):
     return d
 
 
-def Codeplug_to_anytone_csv(cp, output_dir, models=None, talkgroup_metadata=None):
+def _degrees_minutes(value):
+    """
+    Split decimal degrees into (whole degrees, whole minutes, hundredths of a
+    minute) for the CPS GPS Roaming table.
+
+    The whole coordinate is rounded to 1/100 minute before the degrees are
+    split off, so a value just under a whole degree (47.9999999) becomes 48
+    degrees 0 minutes, never 47 degrees 60 minutes.
+    """
+    total = int(round(abs(float(value)) * 60 * 100))
+    degrees, hundredths = divmod(total, 60 * 100)
+    minutes, fraction = divmod(hundredths, 100)
+    return degrees, minutes, fraction
+
+
+def GPSRoaming_to_dict(zone_index, latitude, longitude, radius_m):
+    """
+    Build one GPSRoaming.CSV row.
+
+    The CPS splits each coordinate into degrees, a direction flag, and two
+    minute columns: "Minute" holds the whole minutes and "Minute1" the
+    hundredths of a minute, each written as "NN.00". A point entered in CPS
+    1.06 as 47 36.50 N, 122 19.75 W exports as "36.00", "50.00", "19.00",
+    "75.00".
+    """
+    lat_deg, lat_m, lat_m1 = _degrees_minutes(latitude)
+    lon_deg, lon_m, lon_m1 = _degrees_minutes(longitude)
+    return {
+        "OnOff": "1",
+        "Zone": str(zone_index),
+        "Latitude Degree": str(lat_deg),
+        "North or South": "0" if float(latitude) >= 0 else "1",
+        "Longtitude Degree": str(lon_deg),
+        "East or West": "0" if float(longitude) >= 0 else "1",
+        "Latitude Minute": "{:02d}.00".format(lat_m),
+        "Latitude Minute1": "{:02d}.00".format(lat_m1),
+        "Longtitude Minute": "{:02d}.00".format(lon_m),
+        "Longtitude Minute1": "{:02d}.00".format(lon_m1),
+        "Radius(Meter)": str(int(radius_m)),
+    }
+
+
+GPS_ROAMING_EMPTY = {
+    "OnOff": "0",
+    "Zone": "0",
+    "Latitude Degree": "0",
+    "North or South": "0",
+    "Longtitude Degree": "0",
+    "East or West": "0",
+    "Latitude Minute": "00.00",
+    "Latitude Minute1": "00.00",
+    "Longtitude Minute": "00.00",
+    "Longtitude Minute1": "00.00",
+    "Radius(Meter)": "0",
+}
+# The radius is stored in 16 bits: CPS 1.06 imports 80467 m as 14931 m
+GPS_ROAMING_MAX_RADIUS = 65535
+
+# unused memory past the radio's last slot, as CPS exports it
+GPS_ROAMING_FILLER = {
+    field: "255.00" if "Minute" in field else "255" for field in gps_roaming_fields
+}
+GPS_ROAMING_FILLER["Radius(Meter)"] = "33488895"
+
+
+def write_gps_roaming(path, zones, gps_roaming, slots=GPS_ROAMING_ROWS, empty_zone="0"):
+    """
+    Write GPSRoaming.CSV.
+
+    :param zones: the ordered zones written to the radio's zone file
+    :param gps_roaming: sequence of (zone_name, latitude, longitude, radius_m)
+    :param slots: roaming points the radio supports; later rows are 0xFF filler
+    :param empty_zone: zone value CPS writes in unused slots
+    """
+    # CPS numbers zones from 0: a point set to zone 1 in CPS 1.06 exports Zone "0"
+    zone_index = {zone.name: ix for ix, zone in enumerate(zones)}
+    rows = []
+    for zone_name, latitude, longitude, radius_m in gps_roaming:
+        if zone_name not in zone_index:
+            logger.warning("GPS roaming: zone %r is not in the codeplug, skipping", zone_name)
+            continue
+        if radius_m > GPS_ROAMING_MAX_RADIUS:
+            logger.warning(
+                "GPS roaming: zone %r radius %d m exceeds the radio limit of %d m, capping",
+                zone_name,
+                radius_m,
+                GPS_ROAMING_MAX_RADIUS,
+            )
+            radius_m = GPS_ROAMING_MAX_RADIUS
+        rows.append(
+            GPSRoaming_to_dict(zone_index[zone_name], latitude, longitude, radius_m)
+        )
+    if len(rows) > slots:
+        logger.warning(
+            "GPS roaming: %d points exceed the radio limit of %d, truncating",
+            len(rows),
+            slots,
+        )
+        rows = rows[:slots]
+    rows.extend([dict(GPS_ROAMING_EMPTY, Zone=empty_zone)] * (slots - len(rows)))
+    rows.extend([GPS_ROAMING_FILLER] * (GPS_ROAMING_ROWS - slots))
+    with Path(path).open("w", newline="") as f:
+        csvw = csv.DictWriter(f, gps_roaming_fields, quoting=csv.QUOTE_ALL)
+        csvw.writeheader()
+        csvw.writerows(rows)
+
+
+def Codeplug_to_anytone_csv(
+    cp, output_dir, models=None, talkgroup_metadata=None, gps_roaming=None
+):
     """
     :param talkgroup_metadata: callable(Talkgroup) -> dict of extra talkgroup
         columns (City, State, Country, Remarks...) for models that have them
+    :param gps_roaming: sequence of (zone_name, latitude, longitude, radius_m)
+        written to GPSRoaming.CSV for models that support it
     """
     if models is None:
         models = tuple(DEFAULT_SUPPORTED_RADIOS)
@@ -858,4 +994,12 @@ def Codeplug_to_anytone_csv(cp, output_dir, models=None, talkgroup_metadata=None
                 d = model["scanlist"].copy()
                 d.update(ScanList_to_dict(ix, sl, model["expand_members"]))
                 csvw.writerow(d)
+        if gps_roaming and model.get("gps_roaming"):
+            write_gps_roaming(
+                radio_dir / gps_roaming_filename,
+                mcp.zones,
+                gps_roaming,
+                slots=model.get("gps_roaming_slots", GPS_ROAMING_ROWS),
+                empty_zone=model.get("gps_roaming_empty_zone", "0"),
+            )
         logger.info("Wrote Anytone %s CSV files to '%s'", model_id, radio_dir)

@@ -161,3 +161,107 @@ def test_talkgroup_metadata(complex_codeplug, tmp_path):
     assert first_line(tmp_path / "878_1_21" / "TalkGroups.CSV") == (
         "No.,Radio ID,Name,Call Type,Call Alert"
     )
+
+
+GPS_ROAMING_HEADER = (
+    '"OnOff","Zone","Latitude Degree","North or South","Longtitude Degree",'
+    '"East or West","Latitude Minute","Latitude Minute1","Longtitude Minute",'
+    '"Longtitude Minute1","Radius(Meter)"'
+)
+
+
+def test_gps_roaming(complex_codeplug, tmp_path):
+    points = [
+        ("Z_A", 47.6062, -122.3321, 40000),
+        ("not a zone", 46.0, -119.0, 1000),
+    ]
+    dzcb.anytone.Codeplug_to_anytone_csv(
+        complex_codeplug, tmp_path, models=["578_1_21", "878_1_21"], gps_roaming=points
+    )
+    path = tmp_path / "578_1_21" / "GPSRoaming.CSV"
+    assert first_line(path) == GPS_ROAMING_HEADER
+    rows = read_rows(path)
+    assert len(rows) == dzcb.anytone.GPS_ROAMING_ROWS
+    zone_names = [z.name for z in complex_codeplug.zones]
+    assert rows[0]["OnOff"] == "1"
+    assert rows[0]["Zone"] == str(zone_names.index("Z_A"))
+    assert rows[0]["Latitude Degree"] == "47"
+    assert rows[0]["North or South"] == "0"
+    assert rows[0]["Longtitude Degree"] == "122"
+    assert rows[0]["East or West"] == "1"
+    assert rows[0]["Latitude Minute"] == "36.00"
+    assert rows[0]["Latitude Minute1"] == "37.00"
+    assert rows[0]["Radius(Meter)"] == "40000"
+    assert all(r["OnOff"] == "0" for r in rows[1:])
+    # legacy formats don't get a GPS roaming file
+    assert not (tmp_path / "878_1_21" / "GPSRoaming.CSV").exists()
+
+
+@pytest.mark.parametrize(
+    "lat,lon,expected",
+    (
+        # entered in CPS 1.06 as 47 36.50 N, 122 19.75 W and exported
+        (47 + 36.5 / 60, -(122 + 19.75 / 60), ("47", "0", "36.00", "50.00", "122", "1", "19.00", "75.00")),
+        # 47.61 N = 47 deg 36.60 min; 122.25 W = 122 deg 15.00 min
+        (47.61, -122.25, ("47", "0", "36.00", "60.00", "122", "1", "15.00", "00.00")),
+        # 47.6062 N = 47 deg 36.372 min, rounded to hundredths
+        (47.6062, -122.3321, ("47", "0", "36.00", "37.00", "122", "1", "19.00", "93.00")),
+        # just under a whole degree rounds up to it, never to 60 minutes
+        (47.9999999, -121.9999999, ("48", "0", "00.00", "00.00", "122", "1", "00.00", "00.00")),
+    ),
+)
+def test_gps_roaming_minutes(lat, lon, expected):
+    row = dzcb.anytone.GPSRoaming_to_dict(0, lat, lon, 1000)
+    assert (
+        row["Latitude Degree"],
+        row["North or South"],
+        row["Latitude Minute"],
+        row["Latitude Minute1"],
+        row["Longtitude Degree"],
+        row["East or West"],
+        row["Longtitude Minute"],
+        row["Longtitude Minute1"],
+    ) == expected
+
+
+@pytest.mark.parametrize(
+    "model_id,slots,empty_zone",
+    # as exported by 578 CPS 1.22, 878 CPS 4.00 and 890 CPS 1.05
+    (("578_1_22", 16, "0"), ("878_4_00", 32, "255"), ("890_1_05", 16, "0")),
+)
+def test_gps_roaming_slots(complex_codeplug, tmp_path, model_id, slots, empty_zone):
+    dzcb.anytone.Codeplug_to_anytone_csv(
+        complex_codeplug,
+        tmp_path,
+        models=[model_id],
+        gps_roaming=[("Z_A", 47.6, -122.3, 1000)],
+    )
+    rows = read_rows(tmp_path / model_id / "GPSRoaming.CSV")
+    assert len(rows) == 32
+    assert rows[0]["OnOff"] == "1"
+    assert all(r["OnOff"] == "0" and r["Zone"] == empty_zone for r in rows[1:slots])
+    filler = rows[slots:]
+    assert all(set(r.values()) <= {"255", "255.00", "33488895"} for r in filler)
+    assert len(filler) == 32 - slots
+
+
+def test_gps_roaming_truncates_to_slots(complex_codeplug, tmp_path):
+    points = [("Z_A", 47.0, -122.0, 1000)] * 20
+    dzcb.anytone.Codeplug_to_anytone_csv(
+        complex_codeplug, tmp_path, models=["578_1_22"], gps_roaming=points
+    )
+    rows = read_rows(tmp_path / "578_1_22" / "GPSRoaming.CSV")
+    assert sum(r["OnOff"] == "1" for r in rows) == 16
+
+
+def test_gps_roaming_caps_radius(complex_codeplug, tmp_path, caplog):
+    # 50 miles wraps to 14931 m in the radio's 16 bit field
+    dzcb.anytone.Codeplug_to_anytone_csv(
+        complex_codeplug,
+        tmp_path,
+        models=["890_1_05"],
+        gps_roaming=[("Z_A", 48.42, -122.33, 80467), ("Z_A", 47.6, -122.3, 48280)],
+    )
+    rows = read_rows(tmp_path / "890_1_05" / "GPSRoaming.CSV")
+    assert [r["Radius(Meter)"] for r in rows[:2]] == ["65535", "48280"]
+    assert "exceeds the radio limit" in caplog.text
