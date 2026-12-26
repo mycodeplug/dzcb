@@ -24,7 +24,7 @@ from dzcb.model import (
     YSFChannel,
     YSFVoice,
 )
-from dzcb.output.dmrconfig import DmrConfigTemplate
+from dzcb.output.dmrconfig import DmrConfigTemplate, _channel_key
 
 logger = logging.getLogger(__name__)
 
@@ -137,12 +137,6 @@ def _contact_name(contact):
         suffix = " {}".format(timeslot)
         name = contact.name[: NAME_MAX - len(suffix)].rstrip() + suffix
     return name
-
-
-def _channel_key(channel):
-    # Channel equality ignores the name, so repeaters with the same RF settings
-    # compare equal. See dzcb.model._channel_resolver
-    return (channel._uid, channel)
 
 
 def _limit(objects, maximum, description):
