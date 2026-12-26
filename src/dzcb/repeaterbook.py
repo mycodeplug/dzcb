@@ -21,11 +21,9 @@ logger = logging.getLogger(__name__)
 # North America export endpoint, queried one state at a time with ?state_id=<FIPS>
 # (amateur repeaters only: GMRS would need stype=gmrs)
 #
-# RepeaterBook only answers approved applications. dzcb's own application is
-# waiting for approval, and until then dzcb makes no RepeaterBook requests at
-# all: see REPEATERBOOK_API_APPROVED. Once approved, each user generates their
-# own token for the dzcb application. A distributed tool must not embed a token,
-# so dzcb reads it from the environment:
+# RepeaterBook only answers approved applications, and dzcb is one (approved
+# 2026-12). Each user generates their own token for the dzcb application. A
+# distributed tool must not embed a token, so dzcb reads it from the environment:
 #
 #   DZCB_REPEATERBOOK_TOKEN  personal dzcb token (sent as X-RB-App-Token)
 #
@@ -35,16 +33,13 @@ logger = logging.getLogger(__name__)
 #
 #   DZCB_REPEATERBOOK_EXPORTS  a Custom CSV export file, or a folder of them
 #
-# The first of these that can be used is used, in the order above. With none,
+# The first of these that is set is used, in the order above. With none,
 # proximity zones are skipped with a warning.
 # RepeaterBook data may not be redistributed without written permission.
 REPEATERBOOK_API = "https://www.repeaterbook.com/api/export.php"
 REPEATERBOOK_API_DELAY = 30
 REPEATERBOOK_LAST_FETCH = 0
 REPEATERBOOK_TOKEN_ENV = "DZCB_REPEATERBOOK_TOKEN"
-# Change to True only when RepeaterBook has approved the dzcb application. There
-# is deliberately no option or environment variable for this.
-REPEATERBOOK_API_APPROVED = False
 # The User-Agent RepeaterBook ties the dzcb application to. Requests must send
 # exactly this, so it doesn't follow dzcb's version.
 REPEATERBOOK_USER_AGENT = "dzcb/1.0 (https://github.com/mycodeplug/dzcb, kf7hvm@0x26.net)"
@@ -227,16 +222,12 @@ def request_headers():
     """
     Build RepeaterBook request headers, with the token from the environment.
 
-    :raise RepeaterbookAuthMissing: if dzcb isn't approved or the token is not set
+    :raise RepeaterbookAuthMissing: if the token is not set
     """
-    if not REPEATERBOOK_API_APPROVED:
-        raise RepeaterbookAuthMissing(
-            "RepeaterBook API requests are disabled until RepeaterBook approves dzcb"
-        )
     token = os.environ.get(REPEATERBOOK_TOKEN_ENV, "").strip()
     if not token:
         raise RepeaterbookAuthMissing(
-            "{} is not set; RepeaterBook requires a personal API token".format(
+            "{} is not set; RepeaterBook requires your own token for dzcb".format(
                 REPEATERBOOK_TOKEN_ENV
             )
         )
@@ -336,7 +327,7 @@ def cached_json(url, max_age=REPEATERBOOK_CACHE_MAX_AGE, headers=None):
 def iter_cached_repeaters(states=None, max_age=REPEATERBOOK_CACHE_MAX_AGE):
     if states is None:
         states = REPEATERBOOK_DEFAULT_STATES
-    # cached results also need an approved application and a token
+    # cached results also need a token
     headers = request_headers()
     for state in states:
         url = "{}?state_id={}".format(REPEATERBOOK_API, state_id(state))
@@ -456,19 +447,12 @@ def exports_path(exports=None):
 def iter_repeaters(states=None, exports=None):
     """
     Yield repeaters from the first source that is set up: the API
-    (DZCB_REPEATERBOOK_TOKEN, once dzcb is approved), or website exports (the
+    (DZCB_REPEATERBOOK_TOKEN), or website exports (the
     exports path, or DZCB_REPEATERBOOK_EXPORTS).
 
-    :raise RepeaterbookAuthMissing: if the API can't be used and there is no export CSV
+    :raise RepeaterbookAuthMissing: if there is no token and no export CSV
     """
     token = os.environ.get(REPEATERBOOK_TOKEN_ENV, "").strip()
-    if token and not REPEATERBOOK_API_APPROVED:
-        logger.warning(
-            "Ignoring %s: RepeaterBook API requests are disabled until RepeaterBook "
-            "approves dzcb",
-            REPEATERBOOK_TOKEN_ENV,
-        )
-        token = ""
     exports = exports_path(exports)
     if exports and token:
         logger.info("%s is set; ignoring RepeaterBook exports in %s", REPEATERBOOK_TOKEN_ENV, exports)

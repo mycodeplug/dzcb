@@ -83,7 +83,7 @@ if __name__ == "__main__":
         default=None,
         metavar="PATH",
         help="RepeaterBook website Custom CSV export, or a folder of them, used for "
-             "proximity zones when the RepeaterBook API can't be used",
+             "proximity zones when DZCB_REPEATERBOOK_TOKEN is not set",
     )
     parser.add_argument(
         "--scanlists-json",

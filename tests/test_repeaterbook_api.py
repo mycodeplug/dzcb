@@ -50,13 +50,7 @@ def test_state_id_province_explains(province):
         repeaterbook.state_id(province)
 
 
-@pytest.fixture
-def approved(monkeypatch):
-    """Act as if RepeaterBook had approved the dzcb application."""
-    monkeypatch.setattr(repeaterbook, "REPEATERBOOK_API_APPROVED", True)
-
-
-def test_request_headers(monkeypatch, approved):
+def test_request_headers(monkeypatch):
     monkeypatch.setenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, "rbuapp_abc")
     # the User-Agent belongs to the application, so users can't change it
     monkeypatch.setenv("DZCB_REPEATERBOOK_UA", "other/1.0")
@@ -66,7 +60,7 @@ def test_request_headers(monkeypatch, approved):
     }
 
 
-def test_request_headers_missing_token(monkeypatch, approved):
+def test_request_headers_missing_token(monkeypatch):
     monkeypatch.delenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, raising=False)
     with pytest.raises(repeaterbook.RepeaterbookAuthMissing, match="is not set"):
         repeaterbook.request_headers()
@@ -115,7 +109,7 @@ def test_fetch_json_errors(monkeypatch, response, message):
         repeaterbook.fetch_json("https://x", {})
 
 
-def test_zones_skipped_without_token(monkeypatch, tmp_path, approved):
+def test_zones_skipped_without_token(monkeypatch, tmp_path):
     monkeypatch.delenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, raising=False)
     prox = [
         "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm)",
@@ -326,7 +320,7 @@ def test_zones_from_exports(monkeypatch, tmp_path, no_rb_env, caplog):
     assert "Operational Status, Use" in caplog.text
 
 
-def test_token_wins_over_exports(monkeypatch, tmp_path, no_rb_env, approved):
+def test_token_wins_over_exports(monkeypatch, tmp_path, no_rb_env):
     monkeypatch.setenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, "t")
     monkeypatch.setenv(repeaterbook.REPEATERBOOK_EXPORTS_ENV, str(tmp_path))
     monkeypatch.setattr(
@@ -595,24 +589,17 @@ def api_requests(monkeypatch, tmp_path, no_rb_env):
     return calls
 
 
-def test_no_requests_until_approved(monkeypatch, tmp_path, api_requests, caplog):
-    assert repeaterbook.REPEATERBOOK_API_APPROVED is False
+def test_no_requests_without_dzcb_token(monkeypatch, tmp_path, api_requests, caplog):
+    monkeypatch.delenv(repeaterbook.REPEATERBOOK_TOKEN_ENV)
     # the repeaterbook package's variable means nothing to dzcb
     monkeypatch.setenv("REPEATERBOOK", "rbuapp_pkg")
-    out = tmp_path / "out"
-    out.mkdir()
-    assert repeaterbook.zones_to_k7abd(PROX_HERE, out, states=["WA"]) == 0
-    assert "disabled until RepeaterBook approves dzcb" in caplog.text
+    assert repeaterbook.zones_to_k7abd(PROX_HERE, tmp_path, states=["WA"]) == 0
+    assert "DZCB_REPEATERBOOK_TOKEN is not set" in caplog.text
     assert "rbuapp" not in caplog.text
-
-    # a token doesn't get in the way of website exports
-    write_export(tmp_path / "a.csv", export_row("W7AAA", "146.94", 47.6, -122.3))
-    assert repeaterbook.zones_to_k7abd(PROX_HERE, out, states=["WA"], exports=tmp_path) == 1
-    assert read_zone(out / "Analog__Here.csv") == ["W7AAA"]
     assert api_requests == []
 
 
-def test_api_results_reused_for_24_hours(tmp_path, api_requests, approved, caplog):
+def test_api_results_reused_for_24_hours(tmp_path, api_requests, caplog):
     out = tmp_path / "out"
     out.mkdir()
 
@@ -628,6 +615,12 @@ def test_api_results_reused_for_24_hours(tmp_path, api_requests, approved, caplo
     assert "for your own use only" in caplog.text
     cached = sorted((tmp_path / "cache").iterdir())
     assert len(cached) == 2
+    for _, headers in api_requests:
+        assert headers == {
+            "X-RB-App-Token": "rbuapp_own",
+            "User-Agent": repeaterbook.REPEATERBOOK_USER_AGENT,
+        }
+    assert "rbuapp" not in caplog.text
     if os.name == "posix":
         assert all(path.stat().st_mode & 0o077 == 0 for path in cached)
 
