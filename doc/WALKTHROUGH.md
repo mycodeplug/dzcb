@@ -216,7 +216,7 @@ of interest used to add repeaters from repeaterbook.com.
 
 GitHub builds leave these zones out. Build on your own computer to include them, and
 don't share or publish the result. See
-[Repeaterbook Proximity](/README.md#repeaterbook-proximity) for what is available now.
+[Repeaterbook Proximity](/README.md#repeaterbook-proximity) for how to set it up.
 
 ## Add a new analog zone
 

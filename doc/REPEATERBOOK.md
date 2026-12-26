@@ -39,7 +39,7 @@ one scored lead per site.
 
 ## Website exports
 
-RepeaterBook subscribers can use exports, which don't need a token:
+RepeaterBook subscribers can use exports instead of a token:
 
 1. Run a proximity search on repeaterbook.com and export it as **Custom CSV**.
 2. Include Callsign, Frequency, Input Frequency, PL Tone, TSQ Tone, City,
@@ -69,14 +69,13 @@ for proximity zones.
 
 ## API requests
 
-These are off until RepeaterBook approves the `dzcb` application. After that, with your
-own `dzcb` token in `DZCB_REPEATERBOOK_TOKEN`, `dzcb` will:
+With your own `dzcb` token in `DZCB_REPEATERBOOK_TOKEN`, `dzcb`:
 
-* download US amateur repeaters from the North America export (`api.export`), one state
+* downloads US amateur repeaters from the North America export (`api.export`), one state
   at a time, 30 seconds apart
-* reuse each state's results for 24 hours, then delete them the next time it needs
+* reuses each state's results for 24 hours, then deletes them the next time it needs
   RepeaterBook data
-* keep the raw results in your user cache folder, readable only by you (on Linux and macOS)
+* keeps the raw results in your user cache folder, readable only by you (on Linux and macOS)
 
 ## Sharing
 
