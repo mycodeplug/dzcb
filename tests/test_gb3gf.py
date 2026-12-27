@@ -1,5 +1,7 @@
 import csv
 
+import pytest
+
 from dzcb import gb3gf, k7abd
 
 
@@ -26,3 +28,50 @@ def test_opengd77_tg_list_over_the_limit(tmp_path, caplog):
     members = [v for k, v in tg_list.items() if k.startswith("Contact ") and v]
     assert members == ["{} 1".format(name) for name in names[:32]]
     assert "leaving out: TG 32x" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "talkgroups_csv, contacts",
+    (
+        pytest.param(
+            ["Worldwide,91", "Worldwide 2,3161"],
+            {"Worldwide 2": ("91", "2"), "Worldwide 2 0": ("3161", "2")},
+            id="same-name-with-timeslot",
+        ),
+        # the "-2" is removed from TAC names, so this is one talkgroup on both timeslots
+        pytest.param(
+            ["TAC 310,310", "TAC 310-2,310"],
+            {"TAC 310 1": ("310", "1"), "TAC 310 2": ("310", "2")},
+            id="both-timeslots",
+        ),
+    ),
+)
+def test_opengd77_unique_contact_names(tmp_path, talkgroups_csv, contacts):
+    """
+    regression test for #121
+
+    The files refer to a contact by name, so each talkgroup needs its own.
+    """
+    names = [row.partition(",")[0] for row in talkgroups_csv]
+    timeslots = [timeslot for _, timeslot in contacts.values()]
+    (repeater,) = k7abd.DigitalRepeaters_from_k7abd_csv(
+        [
+            "Zone Name,Comment,Power,RX Freq,TX Freq,Color Code," + ",".join(names),
+            "Rep;REP,,High,442.0,447.0,1," + ",".join(timeslots),
+        ],
+        k7abd.Talkgroups_map_from_csv(talkgroups_csv),
+    )
+    cp = k7abd.Codeplug_from_zone_dicts({"Rep": [repeater]})
+    gb3gf.Codeplug_to_gb3gf_opengd77_csv(cp.expand_static_talkgroups(), tmp_path)
+
+    def read(filename):
+        with (tmp_path / filename).open(newline="") as f:
+            return list(csv.DictReader(f, delimiter=";"))
+
+    assert [
+        (r["Contact Name"], (r["ID"], r["TS Override"])) for r in read("Contacts.csv")
+    ] == list(contacts.items())
+    (tg_list,) = read("TG_Lists.csv")
+    members = [v for k, v in tg_list.items() if k.startswith("Contact ") and v]
+    assert members == list(contacts)
+    assert [r["Contact"] for r in read("Channels.csv")] == list(contacts)

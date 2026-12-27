@@ -7,6 +7,7 @@ import csv
 import logging
 
 from dzcb.model import AnalogChannel, Bandwidth, DigitalChannel
+from dzcb.util import unique_name
 
 logger = logging.getLogger(__name__)
 
@@ -46,8 +47,14 @@ def Codeplug_to_gb3gf_opengd77_csv(cp, output_dir):
     # filter down to supported frequency ranges
     cp = cp.filter(ranges=((136.0, 174.0), (400.0, 480.0)))
     # will keep track of contacts separately and write them at the end
-    # using name_with_timeslot
-    contacts = set()
+    # using name_with_timeslot, numbered if another talkgroup has that name
+    contacts = {}
+
+    def contact_name(tg):
+        if tg not in contacts:
+            contacts[tg] = unique_name(tg.name_with_timeslot, contacts.values())
+        return contacts[tg]
+
     # Channels.csv, Contacts.csv, TG_List.csv, Zones.csv
     channel_fields = [
         "Channel Number",
@@ -93,8 +100,7 @@ def Codeplug_to_gb3gf_opengd77_csv(cp, output_dir):
                     "TG List": channel.grouplist_name(cp) or "None",
                 }
                 if channel.talkgroup:
-                    d["Contact"] = channel.talkgroup.name_with_timeslot
-                    contacts.add(channel.talkgroup)
+                    d["Contact"] = contact_name(channel.talkgroup)
             d.update(
                 {
                     "Channel Number": ix + 1,
@@ -123,26 +129,24 @@ def Codeplug_to_gb3gf_opengd77_csv(cp, output_dir):
                 n_grouplists -= 1
                 continue
             tg_list = {"TG List Name": gl.name}
-            contacts_by_name = {tg.name: tg for tg in gl.contacts}
+            talkgroups = gl.contacts
             # remove some talkgroups to get under the limit
             for remove_tg in TALKGROUP_LIST_OVERFLOW:
-                if len(contacts_by_name) <= TG_LIST_CONTACTS_MAX:
+                if len(talkgroups) <= TG_LIST_CONTACTS_MAX:
                     break
-                contacts_by_name.pop(remove_tg, None)
-            if len(contacts_by_name) > TG_LIST_CONTACTS_MAX:
+                talkgroups = [tg for tg in talkgroups if tg.name != remove_tg]
+            if len(talkgroups) > TG_LIST_CONTACTS_MAX:
                 # none of the usual candidates are left, so cut from the end
-                dropped = list(contacts_by_name)[TG_LIST_CONTACTS_MAX:]
+                dropped = talkgroups[TG_LIST_CONTACTS_MAX:]
                 logger.warning(
                     "TG list %r has more than %s talkgroups, leaving out: %s",
                     gl.name,
                     TG_LIST_CONTACTS_MAX,
-                    ", ".join(dropped),
+                    ", ".join(tg.name_with_timeslot for tg in dropped),
                 )
-                for name in dropped:
-                    del contacts_by_name[name]
-            for ix, tg in enumerate(contacts_by_name.values()):
-                tg_list["Contact {}".format(ix + 1)] = tg.name_with_timeslot
-                contacts.add(tg)
+                talkgroups = talkgroups[:TG_LIST_CONTACTS_MAX]
+            for ix, tg in enumerate(talkgroups):
+                tg_list["Contact {}".format(ix + 1)] = contact_name(tg)
             csvw.writerow(tg_list)
     zone_fields = ["Zone Name"] + ["Channel {}".format(x) for x in range(1, 81)]
     with open("{}/Zones.csv".format(output_dir), "w", newline="") as f:
@@ -165,10 +169,10 @@ def Codeplug_to_gb3gf_opengd77_csv(cp, output_dir):
             f, ["Contact Name", "ID", "ID Type", "TS Override"], delimiter=";"
         )
         csvw.writeheader()
-        for tg in sorted(contacts, key=lambda c: c.name_with_timeslot):
+        for tg in sorted(contacts, key=contacts.get):
             csvw.writerow(
                 {
-                    "Contact Name": tg.name_with_timeslot,
+                    "Contact Name": contacts[tg],
                     "ID": tg.dmrid,
                     "ID Type": str(tg.kind),
                     "TS Override": str(tg.timeslot),
