@@ -295,6 +295,12 @@ def ranges_to_total_items(ranges: Sequence[Range]) -> int:
     return total
 
 
+def _channel_key(channel):
+    # Channel equality ignores the name, so repeaters with the same RF settings
+    # compare equal. See dzcb.model._channel_resolver
+    return (channel._uid, channel)
+
+
 @attr.s
 class CodeplugIndexLookup:
     codeplug = attr.ib(validator=attr.validators.instance_of(Codeplug))
@@ -329,9 +335,11 @@ class CodeplugIndexLookup:
         channels_filtered = self.codeplug.channels
         if len(channels_filtered) > self.radio.value.nchan:
             channels_filtered = dzcb.munge.ordered(
-                channels_filtered, self._zone_channel_order()
+                channels_filtered, self._zone_channel_order(), key=_channel_key
             )
-        self.channel = items_by_index(channels_filtered, offset=self.offset)
+        self.channel = items_by_index(
+            channels_filtered, key=_channel_key, offset=self.offset
+        )
         return channels_filtered
 
     @grouplist_id.default
@@ -350,7 +358,7 @@ class CodeplugIndexLookup:
         seen_channels = set()
         zone_channels = []
         for zone in self.codeplug.zones:
-            for ch in zone.unique_channels:
+            for ch in map(_channel_key, zone.unique_channels):
                 if ch in seen_channels:
                     continue  # only need to see each channel once
                 if len(seen_channels) >= self.radio.value.nchan:
@@ -634,6 +642,7 @@ class ZoneTable(Table):
         channel_ranges = items_to_range_tuples(
             self.index.channel,
             channel_list,
+            key=_channel_key,
             max_index=ch_index_limit,
             max_count=ch_max,
         )
@@ -700,6 +709,7 @@ class ScanlistTable(Table):
         channel_ranges = items_to_range_tuples(
             self.index.channel,
             scanlist.channels,
+            key=_channel_key,
             max_index=ch_index_limit,
             max_count=ch_max,
         )

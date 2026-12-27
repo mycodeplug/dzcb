@@ -139,3 +139,56 @@ def test_dmrconfig_include_docs(complex_codeplug, flag, expect_docs):
         complex_codeplug.expand_static_talkgroups(), template=template + "\nID: 1234\n"
     ).render_template()
     assert ("# Table of analog channels" in conf) is expect_docs
+
+
+def same_rf_codeplug(n_filler):
+    """
+    regression test for #120
+
+    "National Call" and "Race Net" have the same RF settings, so they compare equal
+    """
+
+    def channel(name, frequency):
+        return dzcb.model.AnalogChannel(name=name, frequency=frequency)
+
+    national = channel("National Call", 146.52)
+    race = channel("Race Net", 146.52)
+    assert national == race
+    filler = [
+        channel("Other {}".format(ix), 440 + ix * 0.005) for ix in range(n_filler)
+    ]
+    members = {"Event": [race], "Simplex": [national] + filler[:1]}
+    return dzcb.model.Codeplug(
+        channels=[national] + filler + [race],
+        scanlists=[
+            dzcb.model.ScanList(name=name, channels=chs) for name, chs in members.items()
+        ],
+        zones=[
+            dzcb.model.Zone(name=name, channels_a=chs, channels_b=chs)
+            for name, chs in members.items()
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "n_filler, channels, event, simplex",
+    (
+        pytest.param(
+            1, ["National_Call", "Other_0", "Race_Net"], "3", "1,2", id="all-fit"
+        ),
+        # over the limit of 1000, channels in zones go first, in zone order
+        pytest.param(
+            1000, ["Race_Net", "National_Call", "Other_0"], "1", "2,3", id="truncated"
+        ),
+    ),
+)
+def test_dmrconfig_same_rf_settings(n_filler, channels, event, simplex):
+    dmrconfig_cp = dzcb.output.dmrconfig.Dmrconfig_Codeplug.from_codeplug(
+        same_rf_codeplug(n_filler), template="# Radio: TYT MD-380"
+    )
+
+    rows = [row.split() for row in dmrconfig_cp.analog]
+    assert [row[1] for row in rows[:3]] == channels
+    for table in (dmrconfig_cp.zone, dmrconfig_cp.scanlist):
+        rows = [row.split() for row in table]
+        assert {row[1]: row[-1] for row in rows} == {"Event": event, "Simplex": simplex}
