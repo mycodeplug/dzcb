@@ -231,13 +231,13 @@ Builds analog zones from the FM repeaters near a location.
 
 **Data provided by [repeaterbook.com](https://www.repeaterbook.com/).**
 
-**`dzcb` can't download from RepeaterBook yet.** Its application is waiting for
-RepeaterBook's approval, and it makes no RepeaterBook requests until then. For now,
-these zones need [website exports](/doc/REPEATERBOOK.md#website-exports).
+To set it up:
 
-Once approved, you will need your own RepeaterBook token for the `dzcb` application,
-in the `DZCB_REPEATERBOOK_TOKEN` environment variable. Tokens for other applications
-won't work.
+1. Log in to RepeaterBook and generate a token for **dzcb** under
+   [API Applications](https://www.repeaterbook.com/user/api_apps.php).
+2. Set the `DZCB_REPEATERBOOK_TOKEN` environment variable to the token.
+
+Tokens for other applications won't work. Keep yours private.
 
 List your zones in a CSV file and pass it to `--repeaterbook-proximity-csv`:
 

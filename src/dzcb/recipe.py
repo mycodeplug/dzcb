@@ -234,7 +234,7 @@ class CodeplugRecipe:
         Frequency, optional Input Frequency, PL Tone, TSQ Tone, City, Landmark): those repeaters
         go first in the named proximity or route zones, even if they weren't in the zone.
     :param repeaterbook_exports: optional. Path to a RepeaterBook website "Custom CSV" export, or a
-        folder of them, used for proximity zones when the RepeaterBook API can't be used.
+        folder of them, used for proximity zones when DZCB_REPEATERBOOK_TOKEN is not set.
     :param merge_zones: optional. Combine same-named zones from different K7ABD files into one
         zone (analog channels first, then digital), instead of numbering the later ones.
 
