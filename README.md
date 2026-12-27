@@ -252,6 +252,12 @@ Columns after the band are optional filters, named after
 [RepeaterBook API](https://www.repeaterbook.com/wiki/doku.php?id=api) fields.
 See the [example file](/src/dzcb/data/repeaterbook_proximity_zones.csv).
 
+Add a `Roam` column with `Yes` to make a zone an Anytone GPS roaming point, and
+build with `CodeplugRecipe(anytone_gps_roaming=True)` to write `GPSRoaming.CSV`
+(578 CPS 1.21 and 1.22, 878 4.00, 890 1.05). The 578 1.22 and the 890 hold 16
+points, the 878 32; points past that are dropped with a warning. A radius is at
+most 65,535 m, so a bigger zone gets several points around its repeaters.
+
 Use `--repeaterbook-state` to list the US states to search. The default is
 Washington and Oregon.
 

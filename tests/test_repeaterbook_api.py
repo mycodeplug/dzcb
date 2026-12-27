@@ -690,3 +690,59 @@ def test_digital_only_repeaters_left_out_by_default(field):
     assert calls(Analog="Yes") == ["FM"]
     assert calls(Analog="No") == ["DMR"]
     assert calls(**{field: "No"}) == ["DMR"]
+
+
+def _zone(radius_miles, roam="Yes"):
+    return {
+        "Zone Name": "Big",
+        "Lat": "47.1",
+        "Long": "-120.4",
+        "Distance": str(radius_miles),
+        "Unit": "miles",
+        "Roam": roam,
+    }
+
+
+def test_zone_roaming_points_small_zone_one_point():
+    repeaters = [rpt("A", 47.0, -120.5), rpt("B", 47.2, -120.3)]
+    (point,) = repeaterbook.zone_roaming_points("Big", _zone(30), repeaters)
+    assert point[:3] == ("Big", 47.1, -120.4)
+    assert point[3] == pytest.approx(48280.3, rel=1e-3)
+
+
+def test_zone_roaming_points_big_zone_splits_on_repeater_clusters():
+    # 70 miles is more than the 65535 m a radio can store: two points, one
+    # on each cluster of repeaters (west near Cle Elum, east near Moses Lake)
+    west = [rpt("W%d" % i, 47.2 + i * 0.01, -121.0 + i * 0.01) for i in range(5)]
+    east = [rpt("E%d" % i, 47.1 + i * 0.01, -119.3 + i * 0.01) for i in range(3)]
+    points = repeaterbook.zone_roaming_points("Big", _zone(70), east + west)
+    assert len(points) == 2
+    assert all(p[0] == "Big" and p[3] == repeaterbook.GPS_ROAMING_MAX_RADIUS for p in points)
+    centers = sorted((p[1], p[2]) for p in points)
+    assert centers[0] == pytest.approx((47.11, -119.29), abs=0.001)
+    assert centers[1] == pytest.approx((47.22, -120.98), abs=0.001)
+    # the result doesn't depend on repeater order
+    assert sorted(repeaterbook.zone_roaming_points("Big", _zone(70), west + east)) == sorted(points)
+
+
+def test_zone_roaming_points_big_zone_one_repeater():
+    (point,) = repeaterbook.zone_roaming_points("Big", _zone(70), [rpt("A", 47.0, -120.5)])
+    assert point[:3] == ("Big", 47.1, -120.4)
+
+
+def test_zones_to_k7abd_collects_roaming_points(tmp_path, no_rb_env):
+    write_export(
+        tmp_path / "pnw.csv",
+        export_row("XX1AAA", "146.900000", 47.2, -121.0),
+        export_row("XX1BBB", "147.000000", 47.1, -119.3),
+        export_row("XX1CCC", "444.000000", 47.6, -122.3),
+    )
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Exclusive,Roam",
+        "Central,47.1,-120.4,70,miles,2m;70cm,Yes,Yes",
+        "Seattle,47.61,-122.33,20,miles,2m;70cm,Yes,Yes",
+        "NoRoam,46.0,-119.0,25,miles,2m;70cm,Yes,",
+    ]
+    points = []
+    repeaterbook.zones_to_k7abd(prox, tmp_path, exports=tmp_path, gps_roaming=points)
+    assert [p[0] for p in points] == ["Central", "Central", "Seattle"]
