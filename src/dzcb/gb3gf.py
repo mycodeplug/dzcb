@@ -33,6 +33,7 @@ TALKGROUP_LIST_OVERFLOW = [
 TG_LIST_OVERFLOW = ["MMP TGS"]
 TG_LIST_MAX = 76
 TG_LIST_CONTACTS_MAX = 32
+ZONE_CHANNELS_MAX = 80
 NAME_MAX = 16
 
 value_replacements = {
@@ -148,7 +149,9 @@ def Codeplug_to_gb3gf_opengd77_csv(cp, output_dir):
             for ix, tg in enumerate(talkgroups):
                 tg_list["Contact {}".format(ix + 1)] = contact_name(tg)
             csvw.writerow(tg_list)
-    zone_fields = ["Zone Name"] + ["Channel {}".format(x) for x in range(1, 81)]
+    zone_fields = ["Zone Name"] + [
+        "Channel {}".format(x + 1) for x in range(ZONE_CHANNELS_MAX)
+    ]
     with open("{}/Zones.csv".format(output_dir), "w", newline="") as f:
         csvw = csv.DictWriter(f, zone_fields, delimiter=";")
         csvw.writeheader()
@@ -158,10 +161,15 @@ def Codeplug_to_gb3gf_opengd77_csv(cp, output_dir):
         write_zones.extend(cp.zones)
         for zone in write_zones:
             row = {"Zone Name": zone.name}
-            for ix, ch in enumerate(zone.unique_channels):
-                if ix + 1 > 80:
-                    logger.debug("Zone '%s' exceeds 80 channels", zone.name)
-                    break
+            channels = zone.unique_channels
+            if len(channels) > ZONE_CHANNELS_MAX:
+                logger.warning(
+                    "Zone %r has more than %s channels, leaving out: %s",
+                    zone.name,
+                    ZONE_CHANNELS_MAX,
+                    ", ".join(ch.short_name for ch in channels[ZONE_CHANNELS_MAX:]),
+                )
+            for ix, ch in enumerate(channels[:ZONE_CHANNELS_MAX]):
                 row["Channel {}".format(ix + 1)] = ch.short_name
             csvw.writerow(row)
     with open("{}/Contacts.csv".format(output_dir), "w", newline="") as f:

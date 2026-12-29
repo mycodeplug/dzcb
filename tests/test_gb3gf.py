@@ -75,3 +75,26 @@ def test_opengd77_unique_contact_names(tmp_path, talkgroups_csv, contacts):
     members = [v for k, v in tg_list.items() if k.startswith("Contact ") and v]
     assert members == list(contacts)
     assert [r["Contact"] for r in read("Channels.csv")] == list(contacts)
+
+
+def test_opengd77_zone_over_the_limit(tmp_path, caplog):
+    """
+    regression test for #123
+
+    A zone holds 80 channels, the ones left out are named in a warning.
+    """
+    names = ["CH {:02}".format(n) for n in range(82)]
+    zone = k7abd.Analog_from_csv(
+        [
+            "Zone,Channel Name,Bandwidth,Power,RX Freq,TX Freq,"
+            "CTCSS Decode,CTCSS Encode,TX Prohibit"
+        ]
+        + ["Big,{},25K,High,146.52,146.52,Off,Off,Off".format(name) for name in names]
+    )
+    cp = k7abd.Codeplug_from_zone_dicts(zone)
+    with caplog.at_level("WARNING"):
+        gb3gf.Codeplug_to_gb3gf_opengd77_csv(cp, tmp_path)
+    with (tmp_path / "Zones.csv").open(newline="") as f:
+        zones = {row.pop("Zone Name"): row for row in csv.DictReader(f, delimiter=";")}
+    assert list(zones["Big"].values()) == names[:80]
+    assert "leaving out: CH 80, CH 81" in caplog.text
