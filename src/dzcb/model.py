@@ -166,6 +166,8 @@ class Power(ConvertibleEnum):
         if isinstance(v, str):
             # use title case string
             v = v.title()
+            if v == "Mid":
+                return cls.MED
         return super(Power, cls).from_any(v)
 
 
