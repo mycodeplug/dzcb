@@ -160,6 +160,8 @@ a talkgroup on the radio also switches to that talkgroup's timeslot.
 * If a talkgroup ID is on timeslot 1 at some repeaters and timeslot 2 at others, the radio
   uses the same timeslot for it everywhere. `dzcb` picks the one that is right at the most
   repeaters, and logs a warning that names the others.
+* P25 and NXDN channels have no talkgroup set. Choose one on the radio. NXDN IDs only go up to
+  65519, so set an NXDN `unitId` under `modeSettings` in the template.
 * Scan lists are written as zones, because the editor doesn't import scan lists.
 * YSF channels only transmit if the radio has a YSF callsign. Opening a file with YSF
   channels replaces the callsign in the editor, so set it in the template as above.
@@ -227,7 +229,7 @@ and cleaned up a bit in [`dzcb.seattledmr`](./src/dzcb/seattledmr.py)
 
 ### Repeaterbook Proximity
 
-Builds analog zones from the FM repeaters near a location.
+Builds zones from the FM, DMR, P25, NXDN and YSF repeaters near a location.
 
 **Data provided by [repeaterbook.com](https://www.repeaterbook.com/).**
 
@@ -247,6 +249,11 @@ Longview WA 35mi,46.13819885,-122.93800354,35,miles,2m;70cm,OPEN,On-air
 ```
 
 A RepeaterBook search URL has the coordinates to copy.
+
+Each zone lists the nearest repeaters first, FM and digital together. A repeater that is already in a
+`Digital-Repeaters` file, such as PNWDigital's or SeattleDMR's, isn't added again. Only the
+RadioFoundry output has P25, NXDN and YSF channels. RepeaterBook rarely lists talkgroups, so
+[most DMR channels have none](/doc/REPEATERBOOK.md#digital-repeaters).
 
 Columns after the band are optional filters, named after
 [RepeaterBook API](https://www.repeaterbook.com/wiki/doku.php?id=api) fields.

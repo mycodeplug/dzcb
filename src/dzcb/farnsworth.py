@@ -188,7 +188,7 @@ AdmitCriteria_map = {
 
 def DigitalChannel_to_dict(c, codeplug, contacts_by_id):
     d = DefaultChannel.copy()
-    talkgroup_name = "Parrot 1"
+    talkgroup_name = None  # editcp's name for no contact is "None"
     if c.talkgroup:
         # get the dedupe'd contact's name for the given ID
         talkgroup_name = str(contacts_by_id.get(c.talkgroup.dmrid, c.talkgroup).name)
@@ -207,7 +207,7 @@ def DigitalChannel_to_dict(c, codeplug, contacts_by_id):
         {
             "AdmitCriteria": admit_criteria,
             "ChannelMode": "Digital",
-            "RepeaterSlot": str(c.talkgroup.timeslot) if c.talkgroup else 1,
+            "RepeaterSlot": str(c.talkgroup.timeslot) if c.talkgroup else "1",
             "ContactName": talkgroup_name,
             "GroupList": c.grouplist_name(codeplug),
             "ScanList": _scanlist_name(c, codeplug),
