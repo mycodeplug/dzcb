@@ -217,41 +217,40 @@ def _is_on(value):
     return (value or "").strip().lower() in ("on", "yes", "true", "1")
 
 
+def AnalogChannel_from_row(r):
+    """
+    :param r: dict with the ANALOG_CSV_FIELDS
+    :raise ValueError: if the channel can't be used, e.g. with an unknown tone
+    """
+    frequency = float(r[RX_FREQ])
+    return AnalogChannel(
+        name=r[CHANNEL_NAME],
+        code=r[ZONE].partition(";")[2] or None,
+        frequency=frequency,
+        # the model rounds this to 10 Hz, which keeps odd splits such as 5.05 MHz
+        offset=float(r[TX_FREQ]) - frequency,
+        tone_encode=(
+            r[CTCSS_ENCODE] if r[CTCSS_ENCODE].lower() not in ("off", "") else None
+        ),
+        tone_decode=(
+            r[CTCSS_DECODE] if r[CTCSS_DECODE].lower() not in ("off", "") else None
+        ),
+        power=r[POWER],
+        bandwidth=r[BANDWIDTH].rstrip("K"),
+        rx_only=_is_on(r.get(TX_PROHIBIT)),
+    )
+
+
 def Analog_from_csv(analog_repeaters_csv):
     zones = {}
-    csvr = csv.DictReader(analog_repeaters_csv)
-    for r in csvr:
+    for r in csv.DictReader(analog_repeaters_csv):
+        zname = r[ZONE].partition(";")[0]
         try:
-            zname = r[ZONE]
-            zname, found, code = zname.partition(";")
-            name = r[CHANNEL_NAME]
-            frequency = float(r[RX_FREQ])
-            # the model rounds this to 10 Hz, which keeps odd splits such as 5.05 MHz
-            offset = float(r[TX_FREQ]) - frequency
-            power = r[POWER]
-            bandwidth = r[BANDWIDTH].rstrip("K")
-            tone_encode = (
-                r[CTCSS_ENCODE] if r[CTCSS_ENCODE].lower() not in ("off", "") else None
-            )
-            tone_decode = (
-                r[CTCSS_DECODE] if r[CTCSS_DECODE].lower() not in ("off", "") else None
-            )
-            rx_only = _is_on(r.get(TX_PROHIBIT))
-            zones.setdefault(zname, []).append(
-                AnalogChannel(
-                    name=name,
-                    code=code or None,
-                    frequency=frequency,
-                    offset=offset,
-                    tone_encode=tone_encode,
-                    tone_decode=tone_decode,
-                    power=power,
-                    bandwidth=bandwidth,
-                    rx_only=rx_only,
-                )
-            )
+            channel = AnalogChannel_from_row(r)
         except ValueError as ve:
-            logger.info("Skipping channel {} / {}: {}".format(zname, name, ve))
+            logger.info("Skipping channel {} / {}: {}".format(zname, r[CHANNEL_NAME], ve))
+            continue
+        zones.setdefault(zname, []).append(channel)
     return zones
 
 

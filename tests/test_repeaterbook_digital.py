@@ -10,7 +10,15 @@ from dzcb.anytone import Codeplug_to_anytone_csv
 from dzcb.farnsworth import Codeplug_to_json
 from dzcb.gb3gf import Codeplug_to_gb3gf_opengd77_csv
 from dzcb.k7abd import Codeplug_from_k7abd
-from dzcb.model import AnalogChannel, DigitalChannel, NXDNChannel, P25Channel, YSFChannel
+from dzcb.model import (
+    AnalogChannel,
+    Codeplug,
+    DigitalChannel,
+    NXDNChannel,
+    P25Channel,
+    YSFChannel,
+    Zone,
+)
 from dzcb.output.dmrconfig import CodeplugIndexLookup, Dmrconfig_Codeplug
 from dzcb.output.radiofoundry import Codeplug_to_radiofoundry_yaml
 from dzcb.recipe import CodeplugRecipe
@@ -240,12 +248,14 @@ def test_channels_are_in_order_of_distance(build):
     repeaters = [
         fm("FAR", 20, "440.2000"),
         fm("NEAR", 2, "440.3000"),
+        # not loaded, so it doesn't count
+        dict(fm("NOTONE", 1, "440.8000"), PL="Restricted"),
         fm("LEAD", 25, "440.4000"),
         dmr("MID", at=(SEATTLE[0] + 10 / 69, SEATTLE[1]), freq="440.5000"),
         dmr("FIRST", freq="440.6000"),
         dmr("LAST", at=(SEATTLE[0] + 28 / 69, SEATTLE[1]), freq="440.7000"),
     ]
-    repeaters[2]["Wide Area"] = "Yes"
+    repeaters[3]["Wide Area"] = "Yes"
     repeaters[1]["System Fusion"] = "Yes"
     (zone,) = build(repeaters, extra=",Lead", value=",1")._codeplug.zones
     assert [ch.name for ch in zone.unique_channels] == [
@@ -259,13 +269,15 @@ def test_channels_are_in_order_of_distance(build):
     ]
 
 
-def test_dmrconfig_drops_channels_without_talkgroups_first(build, monkeypatch):
-    repeaters = [dmr("NOTG", freq="440.5000"), fm("NEAR", 2, "440.3000"), fm("FAR", 9, "440.2000")]
-    cp = build(repeaters)._codeplug_expanded
-    assert cp.channels[0].name == "NOTG DMR Seattle"
-    table = Dmrconfig_Codeplug.from_codeplug(cp).table
-    monkeypatch.setattr(table.radio.value, "nchan", 2)
-    index = CodeplugIndexLookup(codeplug=cp, radio=table.radio)
-    assert [ch.name for ch in index._channels_filtered] == [
-        "NEAR Seattle", "FAR Seattle", "NOTG DMR Seattle",
+def test_dmrconfig_drops_channels_without_talkgroups_first():
+    unknown = DigitalChannel(name="NOTG", frequency=440.5, unknown_talkgroups=True)
+    channels = [unknown] + [
+        AnalogChannel(name="FM{}".format(ix), frequency=440 + ix / 1000) for ix in range(4000)
     ]
+    cp = Codeplug(channels=channels, zones=[Zone("All", channels, channels)])
+    table = Dmrconfig_Codeplug.from_codeplug(cp).table
+    limit = table.radio.value.nchan
+    assert limit <= 4000
+    filtered = CodeplugIndexLookup(codeplug=cp, radio=table.radio)._channels_filtered
+    assert [ch.name for ch in filtered[:limit]] == ["FM{}".format(ix) for ix in range(limit)]
+    assert filtered[-1] is unknown

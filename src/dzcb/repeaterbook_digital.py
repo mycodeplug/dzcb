@@ -263,6 +263,15 @@ def repeater_to_row(repeater, mode, zone_name, position, name_format=None):
     return row
 
 
+def _has_fm_channel(repeater, zone_name):
+    """False for one that's skipped when the zone is loaded, e.g. for its tone"""
+    try:
+        k7abd.AnalogChannel_from_row(rb.repeater_to_k7abd_row(repeater, zone_name))
+    except ValueError:
+        return False
+    return True
+
+
 def _position(repeater, zone, fm_repeaters, n_leads):
     """
     How many of the zone's FM repeaters go before this one: the leads, and
@@ -322,6 +331,7 @@ def digital_zones_to_k7abd(
             rb.is_truthy(zone.get(f) or "") for f in (rb.CSV_ANALOG, *rb.ANALOG_FIELDS)
         )
         fm_repeaters = rb.fm_order(name, zone, fm_matched[name], leads, repeaters)
+        fm_repeaters = [r for r in fm_repeaters if _has_fm_channel(r, name)]
         n_leads = max(int(zone.get(rb.CSV_LEAD) or 0), len(leads.get(name, ())))
         out_file = Path(output_dir) / "RepeaterBook-Digital__{}.csv".format(slug)
         with open(out_file, "w", newline="") as out:
