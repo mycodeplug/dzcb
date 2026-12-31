@@ -21,8 +21,9 @@ not FM. With an `Analog` column of `Yes`, the zone has FM channels only.
 ## Digital repeaters
 
 A DMR, P25, NXDN or YSF repeater gets a channel for each of those modes, with the mode
-in its name. These come after the zone's FM channels, nearest first. Route zones are
-FM only.
+in its name. They're in order of distance with the zone's FM channels, after any lead
+repeaters, so a zone over a radio's channel limit loses the farthest ones. Route zones
+are FM only.
 
 * **Repeaters you already have:** one that is in a `Digital-Repeaters` or `YSF` file is
   left out. Those files have no location, and distant repeaters share frequencies, so

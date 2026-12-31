@@ -70,6 +70,7 @@ TX_DGID = "TX DG-ID"
 RX_DGID = "RX DG-ID"
 VOICE = "Voice"
 MODE = "Mode"
+POSITION = "Position"
 COLOR_CODE = "Color Code"
 NAC = "NAC"
 RAN = "RAN"
@@ -88,6 +89,7 @@ DIGITAL_MODES_CSV_FIELDS = [
     RAN,
     TX_DGID,
     RX_DGID,
+    POSITION,
 ]
 ANALOG_CSV_FIELDS = [
     ZONE,
@@ -338,7 +340,8 @@ def RepeaterBookDigital_from_csv(digital_csv, resolver):
 
     :param digital_csv: iterable of CSV lines
     :param resolver: TalkgroupResolver, the same one for every file
-    :return: dict of zone_name -> list of channels
+    :return: dict of zone_name -> list of (position, channel). The position is
+        how many of the zone's FM channels go before this one
     """
     zones = {}
     for r in csv.DictReader(digital_csv):
@@ -351,6 +354,7 @@ def RepeaterBookDigital_from_csv(digital_csv, resolver):
                 offset=float(r[TX_FREQ]) - frequency,
                 power=r[POWER],
             )
+            position = int(r[POSITION])
             mode = r[MODE]
             if mode == "DMR":
                 color_code = int(r[COLOR_CODE])
@@ -358,7 +362,7 @@ def RepeaterBookDigital_from_csv(digital_csv, resolver):
                     raise ValueError("invalid color code {}".format(color_code))
                 talkgroups = _dmr_talkgroups(r[TALKGROUPS], resolver)
                 channel = DigitalChannel(
-                    color_code=color_code,
+                    color_code=str(color_code),  # like the other files
                     static_talkgroups=talkgroups,
                     unknown_talkgroups=not talkgroups,
                     **common,
@@ -376,8 +380,22 @@ def RepeaterBookDigital_from_csv(digital_csv, resolver):
         except ValueError as ve:
             logger.info("Skipping channel %s / %s: %s", zname, r[CHANNEL_NAME], ve)
             continue
-        zones.setdefault(zname, []).append(channel)
+        zones.setdefault(zname, []).append((position, channel))
     return zones
+
+
+def insert_channels(zones_dict, in_zones):
+    """
+    Put channels from RepeaterBookDigital_from_csv in their zones
+
+    :param in_zones: dict of zone_name -> list of (position, channel)
+    """
+    for zname, positioned in in_zones.items():
+        channels = list(zones_dict.get(zname, ()))
+        # from the end, so that the earlier positions stay right
+        for position, ch in reversed(sorted(positioned, key=lambda p: p[0])):
+            channels.insert(position, ch)
+        zones_dict[zname] = channels
 
 
 def DigitalRepeaters_from_k7abd_csv(digital_repeaters_csv, talkgroups_by_name):
@@ -631,13 +649,9 @@ def Codeplug_from_k7abd(input_dir, merge_zones=False):
     ] + list(all_talkgroups_by_name.values())
     resolver = TalkgroupResolver(contacts)
     for p in sorted(d.glob("RepeaterBook-Digital__*.csv")):
-        # always merged, because these belong to a zone in an Analog file
-        update_zones_channels(
-            zones,
-            RepeaterBookDigital_from_csv(p.read_text().splitlines(), resolver),
-            log_filename=p,
-            merge=True,
-        )
+        in_zones = RepeaterBookDigital_from_csv(p.read_text().splitlines(), resolver)
+        _log_zones_channels(in_zones, log_filename=p)
+        insert_channels(zones, in_zones)
         total_files += 1
     _log_zones_channels(
         in_zones=zones,

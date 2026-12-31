@@ -250,7 +250,7 @@ Longview WA 35mi,46.13819885,-122.93800354,35,miles,2m;70cm,OPEN,On-air
 
 A RepeaterBook search URL has the coordinates to copy.
 
-Digital repeaters come after the FM ones in each zone. A repeater that is already in a
+Each zone lists the nearest repeaters first, FM and digital together. A repeater that is already in a
 `Digital-Repeaters` file, such as PNWDigital's or SeattleDMR's, isn't added again. Only the
 RadioFoundry output has P25, NXDN and YSF channels. RepeaterBook rarely lists talkgroups, so
 [most DMR channels have none](/doc/REPEATERBOOK.md#digital-repeaters).

@@ -514,6 +514,7 @@ class CodeplugRecipe:
                 states=self.repeaterbook_states,
                 name_format=self.repeaterbook_name_format,
                 exports=self.repeaterbook_exports,
+                leads=self._repeaterbook_leads(),
             )
 
     def repeaterbook_routes(self):

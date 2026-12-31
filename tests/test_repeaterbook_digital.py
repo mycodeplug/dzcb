@@ -11,7 +11,7 @@ from dzcb.farnsworth import Codeplug_to_json
 from dzcb.gb3gf import Codeplug_to_gb3gf_opengd77_csv
 from dzcb.k7abd import Codeplug_from_k7abd
 from dzcb.model import AnalogChannel, DigitalChannel, NXDNChannel, P25Channel, YSFChannel
-from dzcb.output.dmrconfig import Dmrconfig_Codeplug
+from dzcb.output.dmrconfig import CodeplugIndexLookup, Dmrconfig_Codeplug
 from dzcb.output.radiofoundry import Codeplug_to_radiofoundry_yaml
 from dzcb.recipe import CodeplugRecipe
 
@@ -97,7 +97,7 @@ def test_modes_join_the_fm_zone(build):
     ]
     _, ysf, dmr_ch, p25, nxdn = zone.unique_channels
     assert (ysf.tx_dgid, ysf.rx_dgid) == (0, 0)
-    assert dmr_ch.color_code == 3
+    assert dmr_ch.color_code == "3"
     assert dmr_ch.transmit_frequency == 446.2
     assert p25.nac == 0xD60
     assert nxdn.ran == 5
@@ -177,8 +177,12 @@ def test_repeater_in_k7abd_file_is_left_out(build):
         # by the city's location, when no word matches
         ("Kelso/Columbia", dmr("K7A", "Longview", at=(46.14, -122.94)), True),
         ("Kelso/Columbia", dmr("K7A", "Seattle"), False),
-        # by callsign
-        ("Tri-Citi/JOJ UHF", dmr("W7JOJ", "Kennewick", at=SPOKANE), True),
+        ("Sea W Tiger2 V", dmr("K7A", "Issaquah", landmark="West Tiger Mountain 2"), True),
+        ("Portland/PPMC", dmr("K7A", "Pine Hollow"), False),
+        ("Pine Hollow", dmr("K7A", "Portland", at=SPOKANE, landmark="Providence"), False),
+        # by the landmark's initials, the code in the notes, or the callsign
+        ("Tri-Citi/JOJ UHF", dmr("K7A", "Kennewick", landmark="Jump Off Joe"), True),
+        ("Palouse/Kamiak", dmr("K7A", "Pullman", at=SPOKANE, Notes="PNWDigital PAV"), True),
         ("Somewhere K7A", dmr("K7A", "Seattle"), True),
         # frequencies or mode differ
         ("Seattle", dmr("K7A", freq="440.2000"), False),
@@ -186,7 +190,7 @@ def test_repeater_in_k7abd_file_is_left_out(build):
     ],
 )
 def test_is_known(description, repeater, same):
-    known = [rbd.KnownRepeater("DMR", 440.1, 445.1, description)]
+    known = [rbd.KnownRepeater("DMR", 440.1, 445.1, description, "PAV")]
     cities = {"Kelso": (46.147, -122.908), "Seattle": SEATTLE}
     assert rbd.is_known(repeater, "DMR", known, cities) is same
     assert not rbd.is_known(repeater, "YSF", known, cities)
@@ -226,3 +230,42 @@ def test_talkgroups_agree_with_other_contacts(build):
     # 3153 keeps its name, and "Local" stays 3181
     assert talkgroups["AAA"] == [("New One", 1234, 2), ("Washington 1", 3153, 2)]
     assert talkgroups["BBB"] == [("Other", 888, 1)]
+
+
+def fm(call, miles, freq):
+    return rpt(call, at=(SEATTLE[0] + miles / 69, SEATTLE[1]), freq=freq, FM_Analog="Yes")
+
+
+def test_channels_are_in_order_of_distance(build):
+    repeaters = [
+        fm("FAR", 20, "440.2000"),
+        fm("NEAR", 2, "440.3000"),
+        fm("LEAD", 25, "440.4000"),
+        dmr("MID", at=(SEATTLE[0] + 10 / 69, SEATTLE[1]), freq="440.5000"),
+        dmr("FIRST", freq="440.6000"),
+        dmr("LAST", at=(SEATTLE[0] + 28 / 69, SEATTLE[1]), freq="440.7000"),
+    ]
+    repeaters[2]["Wide Area"] = "Yes"
+    repeaters[1]["System Fusion"] = "Yes"
+    (zone,) = build(repeaters, extra=",Lead", value=",1")._codeplug.zones
+    assert [ch.name for ch in zone.unique_channels] == [
+        "LEAD Seattle",
+        "FIRST DMR Seattle",
+        "NEAR Seattle",
+        "NEAR YSF Seattle",
+        "MID DMR Seattle",
+        "FAR Seattle",
+        "LAST DMR Seattle",
+    ]
+
+
+def test_dmrconfig_drops_channels_without_talkgroups_first(build, monkeypatch):
+    repeaters = [dmr("NOTG", freq="440.5000"), fm("NEAR", 2, "440.3000"), fm("FAR", 9, "440.2000")]
+    cp = build(repeaters)._codeplug_expanded
+    assert cp.channels[0].name == "NOTG DMR Seattle"
+    table = Dmrconfig_Codeplug.from_codeplug(cp).table
+    monkeypatch.setattr(table.radio.value, "nchan", 2)
+    index = CodeplugIndexLookup(codeplug=cp, radio=table.radio)
+    assert [ch.name for ch in index._channels_filtered] == [
+        "NEAR Seattle", "FAR Seattle", "NOTG DMR Seattle",
+    ]

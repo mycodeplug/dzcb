@@ -55,6 +55,7 @@ class KnownRepeater:
     frequency = attr.ib()
     transmit_frequency = attr.ib()
     description = attr.ib()
+    code = attr.ib(default="")
 
 
 def known_repeaters(k7abd_dir):
@@ -70,15 +71,16 @@ def known_repeaters(k7abd_dir):
                     rx, tx = float(row[k7abd.RX_FREQ]), float(row[k7abd.TX_FREQ])
                 except (KeyError, TypeError, ValueError):
                     continue
-                # leave out the code after the semicolon
-                names = ((row.get(f) or "").partition(";")[0] for f in name_fields)
-                known.append(KnownRepeater(mode, rx, tx, " ".join(names)))
+                # such as "Salem/Popcorn;SLP"
+                name, _, code = (row.get(name_fields[0]) or "").partition(";")
+                names = [name] + [row.get(f) or "" for f in name_fields[1:]]
+                known.append(KnownRepeater(mode, rx, tx, " ".join(names), code.strip()))
     return known
 
 
 def _words(text):
-    """Lower case words of a place name that can identify it. Splits MtScott too."""
-    text = re.sub(r"([a-z])([A-Z])", r"\1 \2", str(text))
+    """Lower case words of a place name that can identify it. Splits MtScott2 too."""
+    text = re.sub(r"([a-z])([A-Z0-9])", r"\1 \2", str(text))
     return {
         w
         for w in re.findall(r"[a-z0-9]+", text.lower())
@@ -92,6 +94,8 @@ def _abbreviates(short, word):
         return True
     if len(short) < 4 or short[0] != word[0]:
         return False
+    if len(short) * 2 < len(word) and re.search("[aeiou]", short):
+        return False  # more likely another word, such as Pine and Providence
     letters = iter(word)
     return all(letter in letters for letter in short)
 
@@ -133,17 +137,24 @@ def is_known(repeater, mode, known, cities):
     True if the repeater is already in another K7ABD file.
 
     Distant repeaters share frequencies, so the frequencies have to match and
-    also the place: the callsign, a word of the city or landmark, or a city
-    within SAME_PLACE_MILES.
+    also the place: the callsign, a word of the city or landmark, the landmark's
+    initials, or a city within SAME_PLACE_MILES. RepeaterBook's notes may also
+    give the other file's code for the repeater.
     """
     callsign = str(repeater.get("Callsign", "")).lower()
+    landmark = str(repeater.get("Landmark", ""))
+    initials = "".join(w[0] for w in re.findall(r"\w+", landmark)).lower()
+    notes = str(repeater.get("Notes") or "")
     place = _words(repeater.get("Nearest City", "")) | _words(repeater.get("Landmark", ""))
     for k in known:
         if k.mode != mode or not _same_frequencies(k, repeater):
             continue
         words = _words(k.description)
-        # PNWDigital names some sites by the callsign's suffix
-        if callsign and (callsign in words or callsign[-3:] in words):
+        if callsign and callsign in re.findall(r"\w+", k.description.lower()):
+            return True
+        if len(k.code) >= 3 and re.search(r"\b{}\b".format(re.escape(k.code)), notes):
+            return True
+        if len(initials) >= 3 and initials in words:
             return True
         if _share_word(words, place):
             return True
@@ -227,8 +238,9 @@ def channel_name(repeater, mode, name_format=None):
     return name_format.format(**repeater).strip()
 
 
-def repeater_to_row(repeater, mode, zone_name, name_format=None):
+def repeater_to_row(repeater, mode, zone_name, position, name_format=None):
     row = {
+        k7abd.POSITION: position,
         k7abd.ZONE: zone_name,
         k7abd.CHANNEL_NAME: channel_name(repeater, mode, name_format),
         k7abd.MODE: mode,
@@ -251,16 +263,36 @@ def repeater_to_row(repeater, mode, zone_name, name_format=None):
     return row
 
 
-def digital_zones_to_k7abd(input_csv, output_dir, states=None, name_format=None, exports=None):
+def _position(repeater, zone, fm_repeaters, n_leads):
+    """
+    How many of the zone's FM repeaters go before this one: the leads, and
+    the ones that aren't farther away.
+    """
+    if not str(zone.get(rb.CSV_DISTANCE) or "").strip():
+        return len(fm_repeaters)
+    center = rb.zone_center(zone)
+    miles = rb.repeater_miles(repeater, center)
+    position = min(n_leads, len(fm_repeaters))
+    for ix, r in enumerate(fm_repeaters[position:], start=position + 1):
+        if r is repeater or rb.repeater_miles(r, center) <= miles:
+            position = ix
+    return position
+
+
+def digital_zones_to_k7abd(
+    input_csv, output_dir, states=None, name_format=None, exports=None, leads=None
+):
     """
     Write the digital channels of each proximity zone to a RepeaterBook-Digital
-    file. They're added to the zone of the same name, after its FM channels.
+    file. They're added to the zone of the same name, in order of distance.
 
     The other K7ABD files must be in output_dir already. A repeater in one of
     them is left out here. So is every repeater of a zone with Analog=Yes.
 
+    :param leads: the same as for zones_to_k7abd
     :return: number of digital channels written
     """
+    leads = leads or {}
     try:
         repeaters = list(rb.iter_repeaters(states=states, exports=exports))
     except rb.RepeaterbookAuthMissing:
@@ -282,33 +314,23 @@ def digital_zones_to_k7abd(input_csv, output_dir, states=None, name_format=None,
         )
 
     zones = list(rb.proximity_zones(input_csv))
-    matched = {}
-    for name, _, zone in zones:
-        analog_only = any(
+    fm_matched = rb.match_zones(repeaters, zones)
+    matched = rb.match_zones(repeaters, zones, accept=lambda r: modes.get(id(r)))
+    total = 0
+    for name, slug, zone in zones:
+        fm_only = any(
             rb.is_truthy(zone.get(f) or "") for f in (rb.CSV_ANALOG, *rb.ANALOG_FIELDS)
         )
-        matched[name] = (
-            []
-            if analog_only
-            else rb.filter_repeaters(repeaters, zone, accept=lambda r: modes.get(id(r)))
-        )
-    exclusive_names = {
-        name for name, _, zone in zones if rb.is_truthy(zone.get(rb.CSV_EXCLUSIVE, ""))
-    }
-    exclusive = rb.assign_exclusive_zones(
-        [(name, zone, matched[name]) for name, _, zone in zones if name in exclusive_names]
-    )
-    total = 0
-    for name, slug, _ in zones:
+        fm_repeaters = rb.fm_order(name, zone, fm_matched[name], leads, repeaters)
+        n_leads = max(int(zone.get(rb.CSV_LEAD) or 0), len(leads.get(name, ())))
         out_file = Path(output_dir) / "RepeaterBook-Digital__{}.csv".format(slug)
         with open(out_file, "w", newline="") as out:
             csvw = csv.DictWriter(out, fieldnames=k7abd.DIGITAL_MODES_CSV_FIELDS)
             csvw.writeheader()
-            for r in matched[name]:
-                if name in exclusive_names and exclusive.get(id(r)) != name:
-                    continue
+            for r in () if fm_only else matched[name]:
+                position = _position(r, zone, fm_repeaters, n_leads)
                 for mode in modes[id(r)]:
-                    csvw.writerow(repeater_to_row(r, mode, name, name_format))
+                    csvw.writerow(repeater_to_row(r, mode, name, position, name_format))
                     total += 1
     logger.info("Add %s digital channels to RepeaterBook proximity zones", total)
     return total

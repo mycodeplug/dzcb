@@ -207,7 +207,7 @@ def DigitalChannel_to_dict(c, codeplug, contacts_by_id):
         {
             "AdmitCriteria": admit_criteria,
             "ChannelMode": "Digital",
-            "RepeaterSlot": str(c.talkgroup.timeslot) if c.talkgroup else 1,
+            "RepeaterSlot": str(c.talkgroup.timeslot) if c.talkgroup else "1",
             "ContactName": talkgroup_name,
             "GroupList": c.grouplist_name(codeplug),
             "ScanList": _scanlist_name(c, codeplug),
