@@ -15,8 +15,28 @@ These go in the `--repeaterbook-proximity-csv` file.
 Any other column is a RepeaterBook field that must match. Empty cells match
 anything.
 
-Repeaters become FM channels, so the ones that RepeaterBook lists as not FM, such
-as DMR only, are left out.
+An FM channel is made for each repeater, except the ones that RepeaterBook lists as
+not FM. With an `Analog` column of `Yes`, the zone has FM channels only.
+
+## Digital repeaters
+
+A DMR, P25, NXDN or YSF repeater gets a channel for each of those modes, with the mode
+in its name. These come after the zone's FM channels, nearest first. Route zones are
+FM only.
+
+* **Repeaters you already have:** one that is in a `Digital-Repeaters` or `YSF` file is
+  left out. Those files have no location, and distant repeaters share frequencies, so
+  `dzcb` compares both frequencies and the place name. If it can't tell from the name,
+  the repeater is added, and may be there twice.
+* **Talkgroups:** RepeaterBook's API has no field for them. `dzcb` reads them from the
+  notes if they are listed with a timeslot, such as `TS2 TG 31531`. A number that is
+  already in your contacts keeps its name. A new number is left out if its name
+  belongs to another contact.
+* **DMR without talkgroups:** the channel has no contact or group list. RadioFoundry and
+  OpenGD77 let you choose a talkgroup on the radio. On other radios, set one in the CPS.
+* **Missing details:** DMR repeaters without a color code are left out, as are digital
+  repeaters with input and output on different bands. P25 without a NAC uses 293.
+  NXDN without a RAN hears every RAN and sends RAN 1. YSF without a DG-ID uses 0.
 
 ## Lead repeaters
 
@@ -43,7 +63,8 @@ RepeaterBook subscribers can use exports instead of a token:
 
 1. Run a proximity search on repeaterbook.com and export it as **Custom CSV**.
 2. Include Callsign, Frequency, Input Frequency, PL Tone, TSQ Tone, City,
-   Landmark, State, Latitude, Longitude and FM (analog).
+   Landmark, State, Latitude, Longitude and FM (analog). For digital repeaters, add
+   the columns for their modes, such as DMR and DMR Color Code.
 3. Pass the file, or a folder of them, to `--repeaterbook-exports` or
    `DZCB_REPEATERBOOK_EXPORTS`.
 

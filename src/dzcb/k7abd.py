@@ -22,6 +22,9 @@ following format.
   * YSF__name-%Y-%m-%d.csv
     * System Fusion (C4FM) simplex and repeater frequencies. This is a dzcb
       extension to the format. Like Analog, the "name" is not used.
+  * RepeaterBook-Digital__name.csv
+    * DMR, P25, NXDN and YSF channels that dzcb.repeaterbook_digital writes for
+      proximity zones. They're added to the zone of the same name.
 """
 import csv
 import logging
@@ -37,6 +40,8 @@ from dzcb.model import (
     ContactType,
     DigitalChannel,
     GroupList,
+    NXDNChannel,
+    P25Channel,
     ScanList,
     Talkgroup,
     YSFChannel,
@@ -64,6 +69,26 @@ TX_PERMIT = "TX Permit"
 TX_DGID = "TX DG-ID"
 RX_DGID = "RX DG-ID"
 VOICE = "Voice"
+MODE = "Mode"
+COLOR_CODE = "Color Code"
+NAC = "NAC"
+RAN = "RAN"
+TALKGROUPS = "Talkgroups"
+DIGITAL_MODES = ("DMR", "P25", "NXDN", "YSF")
+DIGITAL_MODES_CSV_FIELDS = [
+    ZONE,
+    CHANNEL_NAME,
+    MODE,
+    POWER,
+    RX_FREQ,
+    TX_FREQ,
+    COLOR_CODE,
+    TALKGROUPS,
+    NAC,
+    RAN,
+    TX_DGID,
+    RX_DGID,
+]
 ANALOG_CSV_FIELDS = [
     ZONE,
     CHANNEL_NAME,
@@ -109,11 +134,17 @@ def Codeplug_from_zone_dicts(zone_dicts):
     zones = list()
 
     grouplist_contacts = {}
+    # a repeater that's in several zones has to be the same channel in each, so
+    # give it the same group list
+    shared_grouplists = {}
 
     def update_static_talkgroups(ch):
         contacts.update(ch.static_talkgroups)
         name = "{} TGS".format(ch.code or ch.name[:5])
         members = tuple(ch.static_talkgroups)
+        key = (name, members)
+        if key in shared_grouplists:
+            return attr.evolve(ch, grouplist=shared_grouplists[key])
         # Outputs refer to a group list by name, so two repeaters with
         # different talkgroups can't share one
         if grouplist_contacts.get(name, members) != members:
@@ -127,6 +158,7 @@ def Codeplug_from_zone_dicts(zone_dicts):
             contacts=ch.static_talkgroups,
         )
         grouplists.append(grouplist)
+        shared_grouplists[key] = grouplist
         return attr.evolve(ch, grouplist=grouplist)
 
     all_channels = {}
@@ -248,6 +280,101 @@ def YSF_from_csv(ysf_csv):
             )
         except ValueError as ve:
             logger.warning("Skipping YSF channel %s / %s: %s", zname, name, ve)
+            continue
+        zones.setdefault(zname, []).append(channel)
+    return zones
+
+
+class TalkgroupResolver:
+    """
+    Turn talkgroups from RepeaterBook into Talkgroup objects that agree with
+    the contacts from the other files.
+    """
+
+    def __init__(self, contacts):
+        self.by_id = {}
+        self.names = set()
+        for ct in contacts:
+            self.names.add(ct.name)
+            if ct.kind is ContactType.GROUP:
+                self.by_id.setdefault(int(ct.dmrid), ct)
+
+    def resolve(self, number, timeslot, name):
+        """
+        :return: Talkgroup, with the name that its number already has. None if
+            the number is new but another contact has the name.
+        """
+        contact = self.by_id.get(number)
+        if contact is None:
+            contact = Contact(name=name or "TG {}".format(number), dmrid=number)
+            if contact.name in self.names:
+                logger.info(
+                    "Leaving out RepeaterBook talkgroup %r (%s): another contact has that name",
+                    name,
+                    number,
+                )
+                return None
+            self.names.add(contact.name)
+            self.by_id[number] = contact
+        return Talkgroup(name=contact.name, dmrid=number, timeslot=timeslot)
+
+
+def _dmr_talkgroups(cell, resolver):
+    """Read "timeslot:number:name;..." """
+    talkgroups = []
+    for item in (cell or "").split(";"):
+        if not item:
+            continue
+        timeslot, number, name = item.split(":", 2)
+        tg = resolver.resolve(int(number), timeslot, name)
+        if tg and tg not in talkgroups:
+            talkgroups.append(tg)
+    return sorted(talkgroups, key=lambda tg: tg.name)
+
+
+def RepeaterBookDigital_from_csv(digital_csv, resolver):
+    """
+    Read a RepeaterBook-Digital file
+
+    :param digital_csv: iterable of CSV lines
+    :param resolver: TalkgroupResolver, the same one for every file
+    :return: dict of zone_name -> list of channels
+    """
+    zones = {}
+    for r in csv.DictReader(digital_csv):
+        zname = r[ZONE].partition(";")[0]
+        try:
+            frequency = float(r[RX_FREQ])
+            common = dict(
+                name=r[CHANNEL_NAME],
+                frequency=frequency,
+                offset=float(r[TX_FREQ]) - frequency,
+                power=r[POWER],
+            )
+            mode = r[MODE]
+            if mode == "DMR":
+                color_code = int(r[COLOR_CODE])
+                if not 0 <= color_code <= 15:
+                    raise ValueError("invalid color code {}".format(color_code))
+                talkgroups = _dmr_talkgroups(r[TALKGROUPS], resolver)
+                channel = DigitalChannel(
+                    color_code=color_code,
+                    static_talkgroups=talkgroups,
+                    unknown_talkgroups=not talkgroups,
+                    **common,
+                )
+            elif mode == "P25":
+                channel = P25Channel(nac=int(r[NAC] or "293", 16), **common)
+            elif mode == "NXDN":
+                channel = NXDNChannel(ran=r[RAN] or 0, **common)
+            elif mode == "YSF":
+                channel = YSFChannel(
+                    tx_dgid=r[TX_DGID] or 0, rx_dgid=r[RX_DGID] or 0, **common
+                )
+            else:
+                raise ValueError("unknown mode {!r}".format(mode))
+        except ValueError as ve:
+            logger.info("Skipping channel %s / %s: %s", zname, r[CHANNEL_NAME], ve)
             continue
         zones.setdefault(zname, []).append(channel)
     return zones
@@ -492,6 +619,24 @@ def Codeplug_from_k7abd(input_dir, merge_zones=False):
             YSF_from_csv(p.read_text().splitlines()),
             log_filename=p,
             merge=merge_zones,
+        )
+        total_files += 1
+    # the talkgroups that the other files' channels use, then the rest by name
+    contacts = [
+        tg
+        for zchannels in zones.values()
+        for ch in zchannels
+        if isinstance(ch, DigitalChannel)
+        for tg in (*ch.static_talkgroups, *([ch.talkgroup] if ch.talkgroup else ()))
+    ] + list(all_talkgroups_by_name.values())
+    resolver = TalkgroupResolver(contacts)
+    for p in sorted(d.glob("RepeaterBook-Digital__*.csv")):
+        # always merged, because these belong to a zone in an Analog file
+        update_zones_channels(
+            zones,
+            RepeaterBookDigital_from_csv(p.read_text().splitlines(), resolver),
+            log_filename=p,
+            merge=True,
         )
         total_files += 1
     _log_zones_channels(

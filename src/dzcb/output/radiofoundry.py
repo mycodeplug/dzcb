@@ -20,6 +20,8 @@ from dzcb.model import (
     Bandwidth,
     ContactType,
     DigitalChannel,
+    NXDNChannel,
+    P25Channel,
     Power,
     YSFChannel,
     YSFVoice,
@@ -300,10 +302,32 @@ def _warn_missing_ysf_callsign(channels, sections):
     )
 
 
-def _ysf_fields(channel):
+def _mode_settings(channel):
     """
-    A YSF channel is a receive only DMR channel, for programs that don't know
-    the mode, with the real settings in RadioFoundry's own block.
+    :return: tuple of RadioFoundry's name for the channel's mode, and its settings.
+        None for an analog or DMR channel
+    """
+    if isinstance(channel, YSFChannel):
+        return "YSF", "txDgid: {}, rxDgid: {}, txVw: {}".format(
+            channel.tx_dgid,
+            channel.rx_dgid,
+            "true" if channel.voice is YSFVoice.VW else "false",
+        )
+    if isinstance(channel, P25Channel):
+        return "P25", "rxNac: 0x{0:03X}, txNac: 0x{0:03X}".format(channel.nac)
+    if isinstance(channel, NXDNChannel):
+        # amateur repeaters use 4800 bit/s. RAN 0 can only be received, so
+        # transmit RAN 1 then, like the editor
+        return "NXDN", "rate9600: false, rxRan: {}, txRan: {}".format(
+            channel.ran, channel.ran or 1
+        )
+    return None
+
+
+def _mode_fields(channel, mode, settings):
+    """
+    A channel of another mode is a receive only DMR channel, for programs that
+    don't know the mode, with the real settings in RadioFoundry's own block.
     """
     return [
         ("rxOnly", "true"),
@@ -311,12 +335,8 @@ def _ysf_fields(channel):
         ("timeSlot", "TS1"),
         (
             "radioFoundry",
-            "{{mode: YSF, transmit: {}, settings: "
-            "{{txDgid: {}, rxDgid: {}, txVw: {}}}}}".format(
-                "false" if channel.rx_only else "true",
-                channel.tx_dgid,
-                channel.rx_dgid,
-                "true" if channel.voice is YSFVoice.VW else "false",
+            "{{mode: {}, transmit: {}, settings: {{{}}}}}".format(
+                mode, "false" if channel.rx_only else "true", settings
             ),
         ),
     ]
@@ -405,8 +425,9 @@ def Codeplug_to_radiofoundry_yaml(cp, template=None):
             ("txFrequency", _frequency(ch.transmit_frequency)),
             ("power", POWER[ch.power]),
         ]
-        if isinstance(ch, YSFChannel):
-            fields += _ysf_fields(ch)
+        mode = _mode_settings(ch)
+        if mode:
+            fields += _mode_fields(ch, *mode)
         else:
             fields.append(("rxOnly", "true" if ch.rx_only else "false"))
         if analog:

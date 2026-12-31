@@ -589,7 +589,13 @@ def assign_exclusive_zones(candidates):
     return {key: name for key, (name, _) in best.items()}
 
 
-def filter_repeaters(repeaters, zone):
+def filter_repeaters(repeaters, zone, accept=None):
+    """
+    Return the repeaters that belong in a zone, nearest first.
+
+    :param accept: function that says if a repeater has a usable mode. By default,
+        leave out the ones that can't do FM, unless the zone has its own analog criterion
+    """
     zone = zone.copy()
     zone.pop(CSV_EXCLUSIVE, None)
     zone.pop(CSV_LEAD, None)
@@ -606,11 +612,14 @@ def filter_repeaters(repeaters, zone):
         for b in zone.pop(CSV_BAND).strip().split(";")
         if b
     ]
-    # Repeaters become FM channels, so leave out the ones that can't do FM,
-    # unless the zone has its own analog criterion
-    analog_only = not any(
-        str(zone.get(field) or "").strip() for field in (CSV_ANALOG, *ANALOG_FIELDS)
-    )
+    if accept is None:
+        has_criterion = any(
+            str(zone.get(field) or "").strip() for field in (CSV_ANALOG, *ANALOG_FIELDS)
+        )
+
+        def accept(repeater):
+            return has_criterion or not is_not_analog(repeater)
+
     matching = []
     # Find matching repeaters
     for r in repeaters:
@@ -652,7 +661,7 @@ def filter_repeaters(repeaters, zone):
                     )
                 )
                 continue
-        if analog_only and is_not_analog(r):
+        if not accept(r):
             continue
         # remaining fields in the zone list are criteria to satisfy
         if matches_criteria(r, zone):
