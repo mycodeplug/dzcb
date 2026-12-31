@@ -161,6 +161,9 @@ a talkgroup on the radio also switches to that talkgroup's timeslot.
   uses the same timeslot for it everywhere. `dzcb` picks the one that is right at the most
   repeaters, and logs a warning that names the others.
 * Scan lists are written as zones, because the editor doesn't import scan lists.
+* A zone holds up to 80 channels. The rest go in overflow zones right after it, such as
+  `PNWDigital-2`. These count toward the radio's limit of 68 zones. Over that, the last
+  zones are left out, scan lists first, with a warning that names them.
 * YSF channels only transmit if the radio has a YSF callsign. Opening a file with YSF
   channels replaces the callsign in the editor, so set it in the template as above.
 * Channels outside 136-174 MHz and 400-480 MHz are left out.

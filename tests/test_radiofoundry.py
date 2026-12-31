@@ -265,17 +265,73 @@ def test_too_many_grouplists(caplog):
     assert "leaving out: R76 TGS" in caplog.text
 
 
-def test_too_many_zones_and_zone_channels(caplog):
-    channels = [AnalogChannel("C{}".format(n), 146 + n / 200) for n in range(81)]
-    zones = [Zone("Big", channels, channels)] + [
-        Zone("Z{}".format(n), channels[:1]) for n in range(ZONES_MAX)
+def zone_lists(text):
+    """(name, channel ids) for each zone"""
+    return [
+        (line.split('"')[1], re.search(r"A: \[(.*?)\]", line).group(1).split(", "))
+        for line in section(text, "zones")
+    ]
+
+
+def fm_channels(count):
+    return [AnalogChannel("C{}".format(n), 146 + n / 200) for n in range(count)]
+
+
+def ids(first, last):
+    return ["ch{}".format(n) for n in range(first, last + 1)]
+
+
+def test_full_zone_overflows_into_the_next(caplog):
+    caplog.set_level(logging.INFO)
+    channels = fm_channels(161)
+    zones = [
+        Zone("PNWDigital", channels),
+        Zone("Exact", channels[:80]),
+        Zone("Simplex", channels[:1]),
     ]
     text = Codeplug_to_radiofoundry_yaml(codeplug(channels, zones=zones))
-    written = section(text, "zones")
+    assert zone_lists(text) == [
+        ("PNWDigital", ids(1, 80)),
+        ("PNWDigital-2", ids(81, 160)),
+        ("PNWDigital-3", ids(161, 161)),
+        ("Exact", ids(1, 80)),
+        ("Simplex", ["ch1"]),
+    ]
+    assert "continuing in 'PNWDigital-2'" in caplog.text
+    assert "leaving out" not in caplog.text
+
+
+def test_overflow_zone_names_are_short_and_unique():
+    channels = fm_channels(81)
+    zones = [
+        Zone("Seattle WA UHF 45mi", channels),
+        Zone("Seattle WA UHF 60mi", channels),
+        Zone("PNW", channels),
+        Zone("PNW-2", channels[:1]),
+    ]
+    text = Codeplug_to_radiofoundry_yaml(codeplug(channels, zones=zones))
+    assert [name for name, _ in zone_lists(text)] == [
+        "Seattle WA UHF 4",
+        "Seattle WA UHF-2",
+        "Seattle WA UHF 6",
+        "Seattle WA UHF-3",
+        "PNW",
+        "PNW-3",
+        "PNW-2",
+    ]
+
+
+def test_too_many_zones(caplog):
+    channels = fm_channels(81)
+    zones = [Zone("Big", channels)] + [
+        Zone("Z{}".format(n), channels[:1]) for n in range(ZONES_MAX - 1)
+    ]
+    text = Codeplug_to_radiofoundry_yaml(codeplug(channels, zones=zones))
+    written = zone_lists(text)
     assert len(written) == ZONES_MAX
-    assert "ch80]" in written[0]
-    assert "Zone 'Big': 81 is over the limit of 80, leaving out: C80" in caplog.text
-    assert "leaving out: Z67" in caplog.text
+    assert written[1] == ("Big-2", ["ch81"])
+    # the overflow zone counts toward the limit
+    assert "Zones: 69 is over the limit of 68, leaving out: Z66" in caplog.text
 
 
 def test_too_many_channels(caplog):
