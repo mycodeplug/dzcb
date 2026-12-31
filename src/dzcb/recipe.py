@@ -21,6 +21,7 @@ import dzcb.model
 import dzcb.output.dmrconfig
 import dzcb.output.radiofoundry
 import dzcb.repeaterbook
+import dzcb.repeaterbook_digital
 import dzcb.pnwdigital
 import dzcb.seattledmr
 
@@ -222,7 +223,8 @@ class CodeplugRecipe:
     :param source_default_k7abd: True to copy bundled k7abd simplex and hotspot pair files to cache dir
     :param source_k7abd: sequence of Path to directories containing k7abd CSV files to copy to cache dir
     :param source_repeaterbook_proximity: sequence of Path to repeaterbook proximity CSV files.
-        Proximity CSV is used to create Analog k7abd zone files in the cache dir.
+        Proximity CSV is used to create Analog and RepeaterBook-Digital k7abd zone files in the
+        cache dir. Digital repeaters that another source already has are left out.
     :param repeaterbook_states: sequence of US State or Canadian Province to include in
         proximity search. Minimize this set to reduce generation time.
     :param repeaterbook_name_format: optional. format string for converting repeaterbook API dict to
@@ -497,6 +499,24 @@ class CodeplugRecipe:
                 leads=self._repeaterbook_leads(),
             )
 
+    def repeaterbook_digital(self):
+        """Needs the other sources in the cache dir, to leave out their repeaters"""
+        for src in self.source_repeaterbook_proximity or ():
+            zone_csv = cache_user_or_default_text(
+                "repeaterbook proximity csv",
+                src,
+                default_path=None,
+                cache_dir=self.input_dir,
+            )
+            dzcb.repeaterbook_digital.digital_zones_to_k7abd(
+                input_csv=zone_csv.splitlines(),
+                output_dir=self.cache_dir,
+                states=self.repeaterbook_states,
+                name_format=self.repeaterbook_name_format,
+                exports=self.repeaterbook_exports,
+                leads=self._repeaterbook_leads(),
+            )
+
     def repeaterbook_routes(self):
         if not self.source_repeaterbook_routes:
             return
@@ -567,6 +587,7 @@ class CodeplugRecipe:
         self.seattledmr()
         self.default_k7abd()
         self.k7abd()
+        self.repeaterbook_digital()
 
     def build_codeplug(self):
         self._codeplug = (

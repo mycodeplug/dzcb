@@ -166,6 +166,8 @@ class Power(ConvertibleEnum):
         if isinstance(v, str):
             # use title case string
             v = v.title()
+            if v == "Mid":
+                return cls.MED
         return super(Power, cls).from_any(v)
 
 
@@ -331,6 +333,13 @@ class DigitalChannel(Channel):
         validator=attr.validators.instance_of(AdmitCriteria),
         converter=AdmitCriteria.from_any,
     )
+    # True for a repeater whose talkgroups aren't known: `Codeplug.filter` keeps
+    # it without any, and the operator chooses one on the radio
+    unknown_talkgroups = attr.ib(
+        eq=False,
+        default=False,
+        validator=attr.validators.instance_of(bool),
+    )
 
     def from_talkgroups(self, talkgroups, **kwargs):
         """
@@ -406,6 +415,40 @@ class YSFChannel(Channel):
         validator=attr.validators.instance_of(YSFVoice),
         converter=YSFVoice.from_any,
     )
+
+
+def _between(low, high, what):
+    def validate(instance, attribute, value):
+        if not low <= value <= high:
+            raise ValueError(
+                "field {!r} for {} must be a {} from {} to {}, not {}".format(
+                    attribute.name, instance.name, what, low, high, value
+                )
+            )
+
+    return validate
+
+
+@attr.s(frozen=True)
+class P25Channel(Channel):
+    """A conventional P25 channel. Talkgroups are chosen on the radio."""
+
+    # fixed bandwidth for digital
+    bandwidth = Bandwidth._125
+    squelch = 0
+    # network access code, usually written in hex
+    nac = attr.ib(default=0x293, validator=_between(0, 0xFFF, "NAC"), converter=int)
+
+
+@attr.s(frozen=True)
+class NXDNChannel(Channel):
+    """A conventional NXDN channel. Talkgroups are chosen on the radio."""
+
+    # fixed bandwidth for digital
+    bandwidth = Bandwidth._125
+    squelch = 0
+    # radio access number: 0 hears every RAN
+    ran = attr.ib(default=0, validator=_between(0, 63, "RAN"), converter=int)
 
 
 @attr.s(frozen=True)
@@ -896,7 +939,7 @@ class Codeplug:
                 return ch.talkgroup in contact_set
             else:
                 # No talkgroup or static_talkgroups, prune channel
-                return False
+                return ch.unknown_talkgroups
 
         if exclude:
             _filter_inplace(exclude, _exclude_filter)

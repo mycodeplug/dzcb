@@ -188,7 +188,7 @@ AdmitCriteria_map = {
 
 def DigitalChannel_to_dict(c, codeplug, contacts_by_id):
     d = DefaultChannel.copy()
-    talkgroup_name = "Parrot 1"
+    talkgroup_name = None  # editcp's name for no contact is "None"
     if c.talkgroup:
         # get the dedupe'd contact's name for the given ID
         talkgroup_name = str(contacts_by_id.get(c.talkgroup.dmrid, c.talkgroup).name)
@@ -207,7 +207,7 @@ def DigitalChannel_to_dict(c, codeplug, contacts_by_id):
         {
             "AdmitCriteria": admit_criteria,
             "ChannelMode": "Digital",
-            "RepeaterSlot": str(c.talkgroup.timeslot) if c.talkgroup else 1,
+            "RepeaterSlot": str(c.talkgroup.timeslot) if c.talkgroup else "1",
             "ContactName": talkgroup_name,
             "GroupList": c.grouplist_name(codeplug),
             "ScanList": _scanlist_name(c, codeplug),
@@ -231,6 +231,13 @@ Channel_value_replacements = {
 }
 
 
+def _channel_value(value):
+    # not a plain lookup, because the numbers 0 and 1 equal False and True
+    if value is None or isinstance(value, bool):
+        return Channel_value_replacements[value]
+    return str(value)
+
+
 def Channel_to_dict(c, codeplug, contacts_by_id):
     d = None
     if isinstance(c, AnalogChannel):
@@ -239,7 +246,7 @@ def Channel_to_dict(c, codeplug, contacts_by_id):
         d = DigitalChannel_to_dict(c, codeplug, contacts_by_id)
     if d is None:
         raise ValueError("Unknown type: {}".format(c))
-    return {k: Channel_value_replacements.get(v, str(v)) for k, v in d.items()}
+    return {k: _channel_value(v) for k, v in d.items()}
 
 
 def Zone_to_dict(z):

@@ -301,6 +301,10 @@ def _channel_key(channel):
     return (channel._uid, channel)
 
 
+def _has_unknown_talkgroups(channel):
+    return getattr(channel, "unknown_talkgroups", False)
+
+
 @attr.s
 class CodeplugIndexLookup:
     codeplug = attr.ib(validator=attr.validators.instance_of(Codeplug))
@@ -330,13 +334,16 @@ class CodeplugIndexLookup:
     @_channels_filtered.default
     def _channels_filtered_init(self):
         """
-        Reorder the channel list, preferring the zone order (if truncation would occur)
+        Reorder the channel list, preferring the zone order (if truncation would occur).
+        Repeaters without known talkgroups are the first to go.
         """
         channels_filtered = self.codeplug.channels
         if len(channels_filtered) > self.radio.value.nchan:
             channels_filtered = dzcb.munge.ordered(
                 channels_filtered, self._zone_channel_order(), key=_channel_key
             )
+            # the sort is stable
+            channels_filtered.sort(key=_has_unknown_talkgroups)
         self.channel = items_by_index(
             channels_filtered, key=_channel_key, offset=self.offset
         )
@@ -358,9 +365,10 @@ class CodeplugIndexLookup:
         seen_channels = set()
         zone_channels = []
         for zone in self.codeplug.zones:
-            for ch in map(_channel_key, zone.unique_channels):
-                if ch in seen_channels:
-                    continue  # only need to see each channel once
+            for channel in zone.unique_channels:
+                ch = _channel_key(channel)
+                if ch in seen_channels or _has_unknown_talkgroups(channel):
+                    continue
                 if len(seen_channels) >= self.radio.value.nchan:
                     return zone_channels
                 seen_channels.add(ch)

@@ -589,7 +589,13 @@ def assign_exclusive_zones(candidates):
     return {key: name for key, (name, _) in best.items()}
 
 
-def filter_repeaters(repeaters, zone):
+def filter_repeaters(repeaters, zone, accept=None):
+    """
+    Return the repeaters that belong in a zone, nearest first.
+
+    :param accept: function that says if a repeater has a usable mode. By default,
+        leave out the ones that can't do FM, unless the zone has its own analog criterion
+    """
     zone = zone.copy()
     zone.pop(CSV_EXCLUSIVE, None)
     zone.pop(CSV_LEAD, None)
@@ -606,11 +612,14 @@ def filter_repeaters(repeaters, zone):
         for b in zone.pop(CSV_BAND).strip().split(";")
         if b
     ]
-    # Repeaters become FM channels, so leave out the ones that can't do FM,
-    # unless the zone has its own analog criterion
-    analog_only = not any(
-        str(zone.get(field) or "").strip() for field in (CSV_ANALOG, *ANALOG_FIELDS)
-    )
+    if accept is None:
+        has_criterion = any(
+            str(zone.get(field) or "").strip() for field in (CSV_ANALOG, *ANALOG_FIELDS)
+        )
+
+        def accept(repeater):
+            return has_criterion or not is_not_analog(repeater)
+
     matching = []
     # Find matching repeaters
     for r in repeaters:
@@ -652,7 +661,7 @@ def filter_repeaters(repeaters, zone):
                     )
                 )
                 continue
-        if analog_only and is_not_analog(r):
+        if not accept(r):
             continue
         # remaining fields in the zone list are criteria to satisfy
         if matches_criteria(r, zone):
@@ -816,6 +825,42 @@ def repeater_to_k7abd_row(repeater, zone_name, name_format=None):
     }
 
 
+def match_zones(repeaters, zones, accept=None):
+    """
+    Find the repeaters in each zone, nearest first, following Exclusive.
+
+    :param zones: list from proximity_zones
+    :param accept: see filter_repeaters
+    :return: dict of zone name -> list of repeaters
+    """
+    exclusive_zones = {
+        name: zone for name, _, zone in zones if is_truthy(zone.get(CSV_EXCLUSIVE, ""))
+    }
+    for name, zone in exclusive_zones.items():
+        check_exclusive_zone(name, zone)
+    matched = {
+        name: filter_repeaters(repeaters, zone, accept=accept) for name, _, zone in zones
+    }
+    nearest = assign_exclusive_zones(
+        [(name, zone, matched[name]) for name, zone in exclusive_zones.items()]
+    )
+    for name in exclusive_zones:
+        matched[name] = [r for r in matched[name] if nearest.get(id(r)) == name]
+    return matched
+
+
+def fm_order(name, zone, zone_repeaters, leads, pool):
+    """Order a proximity zone's FM repeaters: see lead_order"""
+    return lead_order(
+        zone_repeaters,
+        lead=int(zone.get(CSV_LEAD) or 0),
+        center=zone_center(zone) if zone.get(CSV_LAT) else None,
+        bands=_bands(zone.get(CSV_LEAD_BANDS)),
+        pins=leads.get(name, ()),
+        pool=pool,
+    )
+
+
 def zones_to_k7abd(
     input_csv, output_dir, states=None, name_format=None, exports=None, leads=None
 ):
@@ -845,38 +890,17 @@ def zones_to_k7abd(
     check_coordinates(repeaters)
     zones = list(proximity_zones(input_csv))
     warn_missing_criteria(repeaters, zones)
-    for name, _, zone in zones:
-        if is_truthy(zone.get(CSV_EXCLUSIVE, "")):
-            check_exclusive_zone(name, zone)
-    matched = {name: filter_repeaters(repeaters, zone) for name, _, zone in zones}
-    exclusive = assign_exclusive_zones(
-        [
-            (name, zone, matched[name])
-            for name, _, zone in zones
-            if is_truthy(zone.get(CSV_EXCLUSIVE, ""))
-        ]
-    )
+    matched = match_zones(repeaters, zones)
     for name, slug, zone in zones:
         out_file = Path(output_dir) / "Analog__{}.csv".format(slug)
         total_channels = 0
-        zone_repeaters = matched[name]
-        if is_truthy(zone.get(CSV_EXCLUSIVE, "")):
-            zone_repeaters = [r for r in zone_repeaters if exclusive.get(id(r)) == name]
         with open(out_file, "w", newline="") as out:
             csvw = csv.DictWriter(
                 out,
                 fieldnames=k7abd.ANALOG_CSV_FIELDS,
             )
             csvw.writeheader()
-            ordered = lead_order(
-                zone_repeaters,
-                lead=int(zone.get(CSV_LEAD) or 0),
-                center=zone_center(zone) if zone.get(CSV_LAT) else None,
-                bands=_bands(zone.get(CSV_LEAD_BANDS)),
-                pins=leads.get(name, ()),
-                pool=repeaters,
-            )
-            for repeater in ordered:
+            for repeater in fm_order(name, zone, matched[name], leads, repeaters):
                 csvw.writerow(
                     repeater_to_k7abd_row(
                         repeater, zone_name=name, name_format=name_format

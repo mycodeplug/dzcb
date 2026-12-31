@@ -13,6 +13,7 @@ from dzcb.model import (
     Contact,
     ContactType,
     Ordering,
+    Power,
     Timeslot,
 )
 
@@ -225,6 +226,25 @@ def test_analog_tx_prohibit_sets_rx_only():
         ("Ham", False),
         ("NoColumn", False),
     ]
+
+
+@pytest.mark.parametrize("power", ("Mid", "mid", "Medium"))
+def test_medium_power_spellings(power):
+    analog = k7abd.Analog_from_csv(
+        [
+            "Zone,Channel Name,Bandwidth,Power,RX Freq,TX Freq,CTCSS Decode,CTCSS Encode,TX Prohibit",
+            f"Z,One,25K,{power},146.52,146.52,Off,Off,Off",
+        ]
+    )
+    digital = k7abd.DigitalChannels_from_k7abd_csv(
+        [
+            "Zone,Channel Name,Power,RX Freq,TX Freq,Color Code,Talk Group,TimeSlot,Call Type",
+            f"Z,One,{power},444.1,449.1,1,TG,1,Group Call",
+        ],
+        {"TG": Contact("TG", 3100)},
+    )
+    assert [ch.power for ch in analog["Z"]] == [Power.MED]
+    assert [ch.power for ch in digital["Z"]] == [Power.MED]
 
 
 def test_digital_channels_tx_permit():
