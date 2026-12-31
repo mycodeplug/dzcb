@@ -119,6 +119,9 @@ contain the 4 CSV files used by the program:
   
 Note: these files are actually semicolon separated.
 
+A zone holds up to 80 channels. The rest go in overflow zones right after it, such as
+`PNWDigital-2`.
+
 ## RadioFoundry YAML
 
 For radios running [RadioFoundry](https://github.com/RadioFoundry/RadioFoundry)

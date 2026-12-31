@@ -15,7 +15,7 @@ import logging
 import re
 from typing import NamedTuple, Sequence
 
-from dzcb.gb3gf import TALKGROUP_LIST_OVERFLOW
+from dzcb.gb3gf import TALKGROUP_LIST_OVERFLOW, overflow_zone_name
 from dzcb.model import (
     AnalogChannel,
     Bandwidth,
@@ -511,7 +511,7 @@ def _split_zones(zones, channel_ids):
         parts.append(_ZonePart(zone.name, short_name, ids[:ZONE_CHANNELS_MAX]))
         number = 1
         for start in range(ZONE_CHANNELS_MAX, len(ids), ZONE_CHANNELS_MAX):
-            number, overflow_name = _overflow_zone_name(short_name, number + 1, taken)
+            number, overflow_name = overflow_zone_name(short_name, number + 1, taken)
             logger.info(
                 "Zone %r: %s channels is over the limit of %s, continuing in %r",
                 zone.name,
@@ -527,16 +527,3 @@ def _split_zones(zones, channel_ids):
                 )
             )
     return parts
-
-
-def _overflow_zone_name(short_name, number, taken):
-    """
-    :return: the first number, from `number` up, that makes a new name, and the name
-    """
-    while True:
-        suffix = "-{}".format(number)
-        name = short_name[: NAME_MAX - len(suffix)].rstrip() + suffix
-        if name not in taken:
-            taken.add(name)
-            return number, name
-        number += 1

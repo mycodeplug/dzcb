@@ -33,6 +33,7 @@ TALKGROUP_LIST_OVERFLOW = [
 TG_LIST_OVERFLOW = ["MMP TGS"]
 TG_LIST_MAX = 76
 TG_LIST_CONTACTS_MAX = 32
+ZONE_CHANNELS_MAX = 80
 NAME_MAX = 16
 
 value_replacements = {
@@ -40,6 +41,19 @@ value_replacements = {
     False: "No",
     True: "Yes",
 }
+
+
+def overflow_zone_name(short_name, number, taken):
+    """
+    :return: the first number, from `number` up, that makes a new name, and the name
+    """
+    while True:
+        suffix = "-{}".format(number)
+        name = short_name[: NAME_MAX - len(suffix)].rstrip() + suffix
+        if name not in taken:
+            taken.add(name)
+            return number, name
+        number += 1
 
 
 def Codeplug_to_gb3gf_opengd77_csv(cp, output_dir):
@@ -148,7 +162,9 @@ def Codeplug_to_gb3gf_opengd77_csv(cp, output_dir):
             for ix, tg in enumerate(talkgroups):
                 tg_list["Contact {}".format(ix + 1)] = contact_name(tg)
             csvw.writerow(tg_list)
-    zone_fields = ["Zone Name"] + ["Channel {}".format(x) for x in range(1, 81)]
+    zone_fields = ["Zone Name"] + [
+        "Channel {}".format(x + 1) for x in range(ZONE_CHANNELS_MAX)
+    ]
     with open("{}/Zones.csv".format(output_dir), "w", newline="") as f:
         csvw = csv.DictWriter(f, zone_fields, delimiter=";")
         csvw.writeheader()
@@ -156,14 +172,24 @@ def Codeplug_to_gb3gf_opengd77_csv(cp, output_dir):
         # OpenGD77 doesn't have scanlist, so simulate it with separate zones
         write_zones = [sl for sl in cp.scanlists if sl.name not in zone_names]
         write_zones.extend(cp.zones)
+        taken = {zone.name[:NAME_MAX].rstrip() for zone in write_zones}
         for zone in write_zones:
-            row = {"Zone Name": zone.name}
-            for ix, ch in enumerate(zone.unique_channels):
-                if ix + 1 > 80:
-                    logger.debug("Zone '%s' exceeds 80 channels", zone.name)
-                    break
-                row["Channel {}".format(ix + 1)] = ch.short_name
-            csvw.writerow(row)
+            channels = [ch.short_name for ch in zone.unique_channels]
+            csvw.writerow(
+                dict(zip(zone_fields, [zone.name] + channels[:ZONE_CHANNELS_MAX]))
+            )
+            number = 1
+            for start in range(ZONE_CHANNELS_MAX, len(channels), ZONE_CHANNELS_MAX):
+                number, name = overflow_zone_name(zone.name, number + 1, taken)
+                logger.info(
+                    "Zone %r: %s channels is over the limit of %s, continuing in %r",
+                    zone.name,
+                    len(channels),
+                    ZONE_CHANNELS_MAX,
+                    name,
+                )
+                part = channels[start : start + ZONE_CHANNELS_MAX]
+                csvw.writerow(dict(zip(zone_fields, [name] + part)))
     with open("{}/Contacts.csv".format(output_dir), "w", newline="") as f:
         csvw = csv.DictWriter(
             f, ["Contact Name", "ID", "ID Type", "TS Override"], delimiter=";"
