@@ -231,6 +231,13 @@ Channel_value_replacements = {
 }
 
 
+def _channel_value(value):
+    # not a plain lookup, because the numbers 0 and 1 equal False and True
+    if value is None or isinstance(value, bool):
+        return Channel_value_replacements[value]
+    return str(value)
+
+
 def Channel_to_dict(c, codeplug, contacts_by_id):
     d = None
     if isinstance(c, AnalogChannel):
@@ -239,7 +246,7 @@ def Channel_to_dict(c, codeplug, contacts_by_id):
         d = DigitalChannel_to_dict(c, codeplug, contacts_by_id)
     if d is None:
         raise ValueError("Unknown type: {}".format(c))
-    return {k: Channel_value_replacements.get(v, str(v)) for k, v in d.items()}
+    return {k: _channel_value(v) for k, v in d.items()}
 
 
 def Zone_to_dict(z):

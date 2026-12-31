@@ -94,3 +94,24 @@ def test_farnsworth_unsupported_admit_criteria(
     fw_cp = json.loads(dzcb.farnsworth.Codeplug_to_json(exp_cp))
     assert [ch["AdmitCriteria"] for ch in fw_cp["Channels"]] == ["Color code"]
     assert "Different Color Code" in caplog.text
+
+
+def test_farnsworth_numbers_are_not_on_or_off():
+    """0 and 1 equal False and True in Python, but aren't Off and On here."""
+    channels = [
+        dzcb.model.AnalogChannel(name="Plus", frequency=146.5, offset=1.0),
+        dzcb.model.AnalogChannel(name="Simplex", frequency=146.52, offset=0.0, rx_only=True),
+        dzcb.model.DigitalChannel(name="Digital", frequency=440.1, offset=5.0, color_code=1),
+    ]
+    cp = dzcb.model.Codeplug(channels=channels)
+    plus, simplex, digital = json.loads(dzcb.farnsworth.Codeplug_to_json(cp))["Channels"]
+    assert plus["TxFrequencyOffset"] == "1.0"
+    assert plus["RepeaterSlot"] == "1"
+    assert plus["PrivacyNumber"] == "1"
+    assert plus["Squelch"] == "1"
+    assert plus["TotRekeyDelay"] == "0"
+    assert plus["RxOnly"] == "Off"
+    assert plus["ScanList"] == "None"
+    assert simplex["TxFrequencyOffset"] == "0.0"
+    assert simplex["RxOnly"] == "On"
+    assert digital["ColorCode"] == "1"
