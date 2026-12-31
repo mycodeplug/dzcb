@@ -3,6 +3,7 @@ import csv
 import pytest
 
 from dzcb import gb3gf, k7abd
+from dzcb.model import AnalogChannel, Codeplug, Zone
 
 
 def test_opengd77_tg_list_over_the_limit(tmp_path, caplog):
@@ -77,24 +78,62 @@ def test_opengd77_unique_contact_names(tmp_path, talkgroups_csv, contacts):
     assert [r["Contact"] for r in read("Channels.csv")] == list(contacts)
 
 
-def test_opengd77_zone_over_the_limit(tmp_path, caplog):
-    """
-    regression test for #123
-
-    A zone holds 80 channels, the ones left out are named in a warning.
-    """
-    names = ["CH {:02}".format(n) for n in range(82)]
-    zone = k7abd.Analog_from_csv(
-        [
-            "Zone,Channel Name,Bandwidth,Power,RX Freq,TX Freq,"
-            "CTCSS Decode,CTCSS Encode,TX Prohibit"
-        ]
-        + ["Big,{},25K,High,146.52,146.52,Off,Off,Off".format(name) for name in names]
-    )
-    cp = k7abd.Codeplug_from_zone_dicts(zone)
-    with caplog.at_level("WARNING"):
-        gb3gf.Codeplug_to_gb3gf_opengd77_csv(cp, tmp_path)
+def written_zones(tmp_path, zones):
+    """(name, channel names) for each row of Zones.csv"""
+    channels = max((zone.channels_a for zone in zones), key=len)
+    cp = Codeplug(channels=channels, zones=zones)
+    gb3gf.Codeplug_to_gb3gf_opengd77_csv(cp, tmp_path)
     with (tmp_path / "Zones.csv").open(newline="") as f:
-        zones = {row.pop("Zone Name"): row for row in csv.DictReader(f, delimiter=";")}
-    assert list(zones["Big"].values()) == names[:80]
-    assert "leaving out: CH 80, CH 81" in caplog.text
+        header, *rows = csv.reader(f, delimiter=";")
+    assert len(header) == 81
+    assert all(len(row) == len(header) for row in rows)
+    return [(row[0], [name for name in row[1:] if name]) for row in rows]
+
+
+def fm_channels(count):
+    return [
+        AnalogChannel("CH {}".format(n), 146 + n / 200, offset=0) for n in range(count)
+    ]
+
+
+@pytest.mark.parametrize(
+    "count, sizes",
+    (
+        (80, {"Big": 80}),
+        (81, {"Big": 80, "Big-2": 1}),
+        (160, {"Big": 80, "Big-2": 80}),
+        (161, {"Big": 80, "Big-2": 80, "Big-3": 1}),
+        (330, {"Big": 80, "Big-2": 80, "Big-3": 80, "Big-4": 80, "Big-5": 10}),
+    ),
+)
+def test_opengd77_full_zone_overflows_into_the_next(tmp_path, caplog, count, sizes):
+    """regression test for #123"""
+    caplog.set_level("INFO")
+    channels = fm_channels(count)
+    zones = [Zone("Big", channels), Zone("Simplex", channels[:1])]
+    *big, simplex = written_zones(tmp_path, zones)
+    assert [(name, len(names)) for name, names in big] == list(sizes.items())
+    assert [n for _, names in big for n in names] == [ch.name for ch in channels]
+    assert simplex == ("Simplex", ["CH 0"])
+    assert caplog.text.count("continuing in") == len(sizes) - 1
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
+def test_opengd77_overflow_zone_names_are_short_and_unique(tmp_path):
+    channels = fm_channels(161)
+    zones = [
+        Zone("Seattle WA UHF 45mi", channels[:81]),
+        Zone("Seattle WA UHF 60mi", channels[:81]),
+        Zone("PNW", channels),
+        Zone("PNW-2", channels[:1]),
+    ]
+    assert [name for name, _ in written_zones(tmp_path, zones)] == [
+        "Seattle WA UHF 45mi",
+        "Seattle WA UHF-2",
+        "Seattle WA UHF 60mi",
+        "Seattle WA UHF-3",
+        "PNW",
+        "PNW-3",
+        "PNW-4",
+        "PNW-2",
+    ]

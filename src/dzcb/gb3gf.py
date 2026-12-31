@@ -43,6 +43,19 @@ value_replacements = {
 }
 
 
+def overflow_zone_name(short_name, number, taken):
+    """
+    :return: the first number, from `number` up, that makes a new name, and the name
+    """
+    while True:
+        suffix = "-{}".format(number)
+        name = short_name[: NAME_MAX - len(suffix)].rstrip() + suffix
+        if name not in taken:
+            taken.add(name)
+            return number, name
+        number += 1
+
+
 def Codeplug_to_gb3gf_opengd77_csv(cp, output_dir):
     cp = cp.with_channel_types(AnalogChannel, DigitalChannel)
     # filter down to supported frequency ranges
@@ -159,19 +172,24 @@ def Codeplug_to_gb3gf_opengd77_csv(cp, output_dir):
         # OpenGD77 doesn't have scanlist, so simulate it with separate zones
         write_zones = [sl for sl in cp.scanlists if sl.name not in zone_names]
         write_zones.extend(cp.zones)
+        taken = {zone.name[:NAME_MAX].rstrip() for zone in write_zones}
         for zone in write_zones:
-            row = {"Zone Name": zone.name}
-            channels = zone.unique_channels
-            if len(channels) > ZONE_CHANNELS_MAX:
-                logger.warning(
-                    "Zone %r has more than %s channels, leaving out: %s",
+            channels = [ch.short_name for ch in zone.unique_channels]
+            csvw.writerow(
+                dict(zip(zone_fields, [zone.name] + channels[:ZONE_CHANNELS_MAX]))
+            )
+            number = 1
+            for start in range(ZONE_CHANNELS_MAX, len(channels), ZONE_CHANNELS_MAX):
+                number, name = overflow_zone_name(zone.name, number + 1, taken)
+                logger.info(
+                    "Zone %r: %s channels is over the limit of %s, continuing in %r",
                     zone.name,
+                    len(channels),
                     ZONE_CHANNELS_MAX,
-                    ", ".join(ch.short_name for ch in channels[ZONE_CHANNELS_MAX:]),
+                    name,
                 )
-            for ix, ch in enumerate(channels[:ZONE_CHANNELS_MAX]):
-                row["Channel {}".format(ix + 1)] = ch.short_name
-            csvw.writerow(row)
+                part = channels[start : start + ZONE_CHANNELS_MAX]
+                csvw.writerow(dict(zip(zone_fields, [name] + part)))
     with open("{}/Contacts.csv".format(output_dir), "w", newline="") as f:
         csvw = csv.DictWriter(
             f, ["Contact Name", "ID", "ID Type", "TS Override"], delimiter=";"
