@@ -37,6 +37,11 @@ FREQUENCY_TOLERANCE = 0.0005
 # A repeater this close to a known one's city is taken to be the same one, if
 # the frequencies are also the same
 SAME_PLACE_MILES = 10
+# Repeaters whose place names don't match, as the other file's code -> callsign.
+# The frequencies still have to match.
+SAME_REPEATER = {
+    "KEC": "N3EG",  # PNWDigital's Kelso/Columbia is listed in Longview
+}
 # Words that are in too many place names to identify one
 COMMON_WORDS = frozenset(
     "north south east west northeast northwest southeast southwest central upper lower "
@@ -151,6 +156,8 @@ def is_known(repeater, mode, known, cities):
             continue
         words = _words(k.description)
         if callsign and callsign in re.findall(r"\w+", k.description.lower()):
+            return True
+        if callsign and SAME_REPEATER.get(k.code, "").lower() == callsign:
             return True
         if len(k.code) >= 3 and re.search(r"\b{}\b".format(re.escape(k.code)), notes):
             return True

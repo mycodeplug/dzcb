@@ -281,3 +281,12 @@ def test_dmrconfig_drops_channels_without_talkgroups_first():
     filtered = CodeplugIndexLookup(codeplug=cp, radio=table.radio)._channels_filtered
     assert [ch.name for ch in filtered[:limit]] == ["FM{}".format(ix) for ix in range(limit)]
     assert filtered[-1] is unknown
+
+
+@pytest.mark.parametrize(
+    "callsign, freq, same",
+    [("N3EG", "444.7125", True), ("N3EG", "441.7000", False), ("K7A", "444.7125", False)],
+)
+def test_same_repeater_with_another_place_name(callsign, freq, same):
+    known = [rbd.KnownRepeater("DMR", 444.7125, 449.7125, "Kelso/Columbia", "KEC")]
+    assert rbd.is_known(dmr(callsign, "Longview", freq=freq), "DMR", known, {}) is same
