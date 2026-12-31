@@ -13,6 +13,7 @@ from collections import Counter
 import json
 import logging
 import re
+from typing import NamedTuple, Sequence
 
 from dzcb.gb3gf import TALKGROUP_LIST_OVERFLOW
 from dzcb.model import (
@@ -457,22 +458,12 @@ def Codeplug_to_radiofoundry_yaml(cp, template=None):
     zones = tuple(cp.zones) + tuple(
         sl for sl in cp.scanlists if sl.name not in zone_names
     )
-    zones = _limit(zones, ZONES_MAX, "Zones")
-    lines.append("zones:" if zones else "zones: []")
-    short_names = set()
-    for ix, zone in enumerate(zones, start=1):
-        zone_channels = _limit(
-            zone.unique_channels, ZONE_CHANNELS_MAX, "Zone {!r}".format(zone.name)
-        )
+    parts = _limit(_split_zones(zones, channel_ids), ZONES_MAX, "Zones")
+    lines.append("zones:" if parts else "zones: []")
+    for ix, part in enumerate(parts, start=1):
         lines.append(
             "  - {{id: zone{}, name: {}, A: {}, B: []}}".format(
-                ix,
-                _quote(_short_zone_name(zone.name, short_names)),
-                _flow_list(
-                    channel_ids[_channel_key(ch)]
-                    for ch in zone_channels
-                    if _channel_key(ch) in channel_ids
-                ),
+                ix, _quote(part.short_name), _flow_list(part.channel_ids)
             )
         )
     lines.append("...")
@@ -489,3 +480,63 @@ def _short_zone_name(name, taken):
         short = name[: NAME_MAX - len(suffix)].rstrip() + suffix
     taken.add(short)
     return short
+
+
+class _ZonePart(NamedTuple):
+    name: str
+    short_name: str
+    channel_ids: Sequence[str]
+
+
+def _split_zones(zones, channel_ids):
+    """
+    Continue a zone that has more channels than the radio allows in overflow
+    zones right after it: "PNWDigital", "PNWDigital-2", "PNWDigital-3"
+
+    :param zones: sequence of Zone or ScanList
+    :param channel_ids: dict of _channel_key -> id, for the channels written
+    :return: list of _ZonePart
+    """
+    # Name the zones themselves first, so an overflow zone can't take the name
+    # of a later one
+    taken = set()
+    short_names = [_short_zone_name(zone.name, taken) for zone in zones]
+    parts = []
+    for zone, short_name in zip(zones, short_names):
+        ids = [
+            channel_ids[_channel_key(ch)]
+            for ch in zone.unique_channels
+            if _channel_key(ch) in channel_ids
+        ]
+        parts.append(_ZonePart(zone.name, short_name, ids[:ZONE_CHANNELS_MAX]))
+        number = 1
+        for start in range(ZONE_CHANNELS_MAX, len(ids), ZONE_CHANNELS_MAX):
+            number, overflow_name = _overflow_zone_name(short_name, number + 1, taken)
+            logger.info(
+                "Zone %r: %s channels is over the limit of %s, continuing in %r",
+                zone.name,
+                len(ids),
+                ZONE_CHANNELS_MAX,
+                overflow_name,
+            )
+            parts.append(
+                _ZonePart(
+                    "{}-{}".format(zone.name, number),
+                    overflow_name,
+                    ids[start : start + ZONE_CHANNELS_MAX],
+                )
+            )
+    return parts
+
+
+def _overflow_zone_name(short_name, number, taken):
+    """
+    :return: the first number, from `number` up, that makes a new name, and the name
+    """
+    while True:
+        suffix = "-{}".format(number)
+        name = short_name[: NAME_MAX - len(suffix)].rstrip() + suffix
+        if name not in taken:
+            taken.add(name)
+            return number, name
+        number += 1
